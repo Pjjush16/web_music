@@ -161,7 +161,7 @@
   /* ==================== 进度条优化（带缓冲条 + 大热区） ==================== */
   .pb-bar { 
     flex: 1; height: 4px; border-radius: 999px; background: var(--border); position: relative; 
-    cursor: pointer; 
+    cursor: pointer; touch-action: none;
   }
   /* 隐形热区：上下各延伸 12px，极大增加手指容易点中的范围 */
   .pb-bar::before {
@@ -223,7 +223,7 @@
   .np-progress-row{display:flex;align-items:center;gap:12px;width:100%;max-width:320px;font-size:.75rem;color:rgba(255,255,255,.4);margin-bottom:16px;}
   
   /* 全屏进度条热区与缓冲 */
-  .np-bar{flex:1;height:4px;border-radius:999px;background:rgba(255,255,255,.15);position:relative;cursor:pointer;}
+  .np-bar{flex:1;height:4px;border-radius:999px;background:rgba(255,255,255,.15);position:relative;cursor:pointer;touch-action:none;}
   .np-bar::before {
     content: ''; position: absolute; top: -12px; bottom: -12px; left: 0; right: 0; z-index: 10;
   }
@@ -1283,6 +1283,7 @@
   var barSpectrumCanvas = document.getElementById('bar-spectrum'), barSpectrumCtx = barSpectrumCanvas.getContext('2d');
   var npSpectrumCanvas = document.getElementById('np-spectrum'), npSpectrumCtx = npSpectrumCanvas.getContext('2d');
   var spectrumRAF = null;
+  var pendingSeek = null;
   
   var visData = new Float32Array(64);
   var targetData = new Float32Array(64);
@@ -1572,14 +1573,42 @@
     if (!settingsModal.hidden) closeSettings(true);
   });
 
-  audio.addEventListener('play', () => { isPlaying = true; ensureAudioContext(); syncPlayUI(); startSpectrum(); });
+  audio.addEventListener('play', () => {
+    isPlaying = true; ensureAudioContext(); syncPlayUI(); startSpectrum();
+    // 后台悄悄把整首缓存到本地：一旦这条链路不支持 Range，跳转也能立刻落到本地文件
+    setTimeout(function(){ prefetchCurrent(getTrack(currentId)); }, 2000);
+  });
   audio.addEventListener('pause', () => { isPlaying = false; syncPlayUI(); savePlayerState(); startSpectrum(); });
   audio.addEventListener('ended', nextTrack);
   audio.addEventListener('timeupdate', updateProgress);
   
   // 监听 audio 的 progress 事件来刷新缓冲进度条
   audio.addEventListener('progress', updateBuffered);
-  audio.addEventListener('loadedmetadata', updateBuffered);
+  audio.addEventListener('loadedmetadata', function(){
+    updateBuffered();
+    if (pendingSeek != null) {
+      var target = pendingSeek; pendingSeek = null;
+      seekToTime(target, seekBar);
+      return;
+    }
+    // 流不可随机定位：seekable 为空，且服务端确实不支持 Range → 切本地缓存
+    var t = getTrack(currentId);
+    if (!t || localBlobUrls[t.src]) return;
+    if (audio.seekable && audio.seekable.length === 0 && isFinite(audio.duration)) {
+      probeRange(t.src).then(function(ranged){
+        if (!ranged && currentId === t.id && audio.seekable.length === 0) {
+          switchToLocalAudio(t, audio.currentTime, !audio.paused);
+        } else if (ranged) {
+          // 服务端支持 Range，但媒体还没进到可 seek 状态：稍后重试一次
+          setTimeout(function(){
+            if (currentId === t.id && audio.seekable.length === 0 && !audio.paused) {
+              switchToLocalAudio(t, audio.currentTime, true);
+            }
+          }, 1200);
+        }
+      });
+    }
+  });
 
   btnPlay.addEventListener('click', togglePlay);
   btnPrev.addEventListener('click', prevTrack);
@@ -1607,19 +1636,154 @@
     }
   });
 
+  // ============ 音频源：Range 能力探测 + 本地缓存兜底 ============
+  // 静态 MP3 的 Range 请求本身由 <audio> 发，代码里看不到；这里显式探测服务端是否真的支持
+  // 断点传输，不支持（被 CDN/代理吃掉 Range）时改成本地 Blob 播放，保证进度条可跳。
+  var AUDIO_CACHE = 'music-audio-v1';
+  var localBlobUrls = {};
+  var localJobs = {};
+  var rangeCache = {};
+  var bufferingTrackId = null;
+
+  function probeRange(url){
+    if (rangeCache[url]) return rangeCache[url];
+    rangeCache[url] = fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' })
+      .then(function(r){ return r.status === 206 && !!r.headers.get('content-range'); })
+      .catch(function(){ return false; });
+    return rangeCache[url];
+  }
+
+  function readAll(res, total){
+    if (!res.body || !res.body.getReader) {
+      return res.blob();
+    }
+    var reader = res.body.getReader(), chunks = [], got = 0;
+    return (function pump(){
+      return reader.read().then(function(step){
+        if (step.done) return new Blob(chunks, { type: res.headers.get('content-type') || 'audio/mpeg' });
+        chunks.push(step.value);
+        got += step.value.length;
+        if (total && bufferingTrackId) {
+          var t = getTrack(bufferingTrackId);
+          if (t) pbArtist.textContent = '本地缓冲 ' + Math.round(Math.min(0.99, got / total) * 100) + '%';
+        }
+        return pump();
+      });
+    })();
+  }
+
+  function loadLocalAudio(t){
+    if (localBlobUrls[t.src]) return Promise.resolve(localBlobUrls[t.src]);
+    if (localJobs[t.src]) return localJobs[t.src];
+    var hitPromise = window.caches
+      ? caches.open(AUDIO_CACHE).then(function(c){ return c.match(t.src); }).catch(function(){ return null; })
+      : Promise.resolve(null);
+    var p = hitPromise.then(function(hit){
+      if (hit) return hit.blob();
+      var total = 0;
+      return fetch(t.src, { headers: { Range: 'bytes=0-' }, cache: 'no-store' }).then(function(res){
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var cr = res.headers.get('content-range');
+        total = cr ? Number(cr.split('/')[1]) : Number(res.headers.get('content-length') || 0);
+        if (total) rangeCache[t.src] = Promise.resolve(true);
+        return readAll(res, total);
+      }).then(function(blob){
+        if (window.caches) {
+          caches.open(AUDIO_CACHE).then(function(c){
+            return c.put(t.src, new Response(blob, { headers: {
+              'Content-Type': blob.type || 'audio/mpeg',
+              'Content-Length': String(blob.size)
+            }}));
+          }).catch(function(){});
+        }
+        return blob;
+      });
+    }).then(function(blob){
+      var u = URL.createObjectURL(blob);
+      localBlobUrls[t.src] = u;
+      return u;
+    });
+    localJobs[t.src] = p;
+    p.catch(function(){ delete localJobs[t.src]; });
+    return p;
+  }
+
+  function prefetchCurrent(t){
+    if (!t || localBlobUrls[t.src] || localJobs[t.src]) return;
+    if (audio.error) return;
+    loadLocalAudio(t).catch(function(){});
+  }
+
+  function switchToLocalAudio(t, targetTime, keepPlaying){
+    if (!t) return;
+    var wasPlaying = (keepPlaying === undefined) ? !audio.paused : keepPlaying;
+    var at = (targetTime == null) ? audio.currentTime : targetTime;
+    bufferingTrackId = t.id;
+    loadLocalAudio(t).then(function(u){
+      if (currentId !== t.id) return;
+      bufferingTrackId = null;
+      audio.src = u;
+      audio.load();
+      var onMeta = function(){
+        audio.removeEventListener('loadedmetadata', onMeta);
+        try {
+          if (at > 0 && isFinite(audio.duration)) {
+            audio.currentTime = Math.min(at, Math.max(0, audio.duration - 0.05));
+          }
+        } catch(e){}
+        if (wasPlaying) audio.play().catch(function(){});
+        updatePlayerUI(t);
+      };
+      audio.addEventListener('loadedmetadata', onMeta);
+    }).catch(function(err){
+      bufferingTrackId = null;
+      console.warn('本地缓存音频失败', err);
+      updatePlayerUI(t);
+    });
+  }
+
+  function seekToTime(target, barEl){
+    var d = audio.duration;
+    if (!isFinite(d) || d <= 0) { pendingSeek = target; return; }
+    var before = audio.currentTime;
+    try { audio.currentTime = target; } catch(e){}
+    // 回显：先让进度条跟着手指走，不等 timeupdate
+    if (barEl === seekBar) seekFill.style.width = (target / d * 100) + '%';
+    else npFill.style.width = (target / d * 100) + '%';
+    setTimeout(function(){
+      // currentTime 没跟着目标走，说明这条流不可随机定位（Range 被吃掉了）
+      if (Math.abs(audio.currentTime - before) < 0.6 && Math.abs(target - before) > 1.5) {
+        var t = getTrack(currentId);
+        if (t) switchToLocalAudio(t, target, !audio.paused);
+      }
+    }, 400);
+  }
+
   function bindSeek(barEl) {
+    var dragging = false;
     function seek(e) {
       var rect = barEl.getBoundingClientRect();
       var ratio = Math.max(0, Math.min(1, (getClientX(e) - rect.left) / rect.width));
-      if (isFinite(audio.duration)) audio.currentTime = ratio * audio.duration;
+      if (isFinite(audio.duration) && audio.duration > 0) seekToTime(ratio * audio.duration, barEl);
     }
-    var dragging = false;
-    barEl.addEventListener('mousedown', function(e){ dragging = true; seek(e); e.preventDefault(); });
-    window.addEventListener('mousemove', function(e){ if (dragging) seek(e); });
-    window.addEventListener('mouseup', function(){ dragging = false; });
-    barEl.addEventListener('touchstart', function(e){ dragging = true; seek(e); }, { passive: true });
-    barEl.addEventListener('touchmove', function(e){ if (dragging) { seek(e); e.preventDefault(); } }, { passive: false });
-    barEl.addEventListener('touchend', function(){ dragging = false; });
+    if (window.PointerEvent) {
+      // 指针事件统一处理鼠标/触摸/手写笔，避免移动端 touch 与 mouse 事件被合成时序吃掉
+      barEl.addEventListener('pointerdown', function(e){
+        dragging = true; seek(e);
+        try { barEl.setPointerCapture(e.pointerId); } catch(err){}
+        e.preventDefault();
+      });
+      barEl.addEventListener('pointermove', function(e){ if (dragging) seek(e); });
+      window.addEventListener('pointerup', function(){ dragging = false; });
+      window.addEventListener('pointercancel', function(){ dragging = false; });
+    } else {
+      barEl.addEventListener('mousedown', function(e){ dragging = true; seek(e); e.preventDefault(); });
+      window.addEventListener('mousemove', function(e){ if (dragging) seek(e); });
+      window.addEventListener('mouseup', function(){ dragging = false; });
+      barEl.addEventListener('touchstart', function(e){ dragging = true; seek(e); }, { passive: true });
+      barEl.addEventListener('touchmove', function(e){ if (dragging) { seek(e); e.preventDefault(); } }, { passive: false });
+      barEl.addEventListener('touchend', function(){ dragging = false; });
+    }
   }
   bindSeek(seekBar);
   bindSeek(npBar);
