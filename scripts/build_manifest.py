@@ -22,17 +22,19 @@ AUDIO_ROOT = Path("audio")
 OUTPUT = Path("manifest.json")
 DEFAULT_CATEGORY = "未分类"
 CATEGORY_FILE = Path("scripts/categories.json")
+GENRE_FILE = Path("scripts/genre_map.json")
+STATE_FILE = Path("scrape_state.json")
 COVER_EXTS = [".jpg", ".jpeg", ".png"]
 
 
 def probe_ffprobe(path):
     """WebM/Opus 里 mutagen 读不了标签，用 ffprobe 兜底。"""
-    info = {"title": "", "artist": "", "album": "", "duration": 0}
+    info = {"title": "", "artist": "", "album": "", "duration": 0, "genres": []}
     try:
         import subprocess, json
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "format=duration:format_tags=title,artist,album", "-of", "json", str(path)],
+             "format=duration:format_tags=title,artist,album,genre", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=20,
         )
         fmt = (json.loads(r.stdout or "{}") or {}).get("format", {})
@@ -41,6 +43,9 @@ def probe_ffprobe(path):
         info["artist"] = tags.get("artist", "")
         info["album"] = tags.get("album", "")
         info["duration"] = round(float(fmt.get("duration") or 0), 2)
+        g = tags.get("genre", "")
+        if g:
+            info["genres"] = [x.strip().lower() for x in g.replace(";", ",").split(",") if x.strip()]
     except Exception:
         pass
     return info
@@ -65,6 +70,9 @@ def read_tags(path):
         info["title"] = pick("title")
         info["artist"] = pick("artist")
         info["album"] = pick("album")
+        g = pick("genre")
+        if g:
+            info["genres"] = [x.strip().lower() for x in g.replace(";", ",").split(",") if x.strip()]
         try:
             info["duration"] = round(float(audio.info.length), 2)
         except Exception:
@@ -89,6 +97,41 @@ def load_categories():
     except Exception as e:
         print(f"分类表解析失败，忽略：{e}", file=sys.stderr)
         return {}
+
+
+def load_scrape_state():
+    """刮削结果里带着每首歌从数据源拿到的流派，用它补 manifest。"""
+    if not STATE_FILE.exists():
+        return {}
+    try:
+        return json.loads(STATE_FILE.read_text(encoding="utf-8")) or {}
+    except Exception as e:
+        print(f"刮削状态解析失败，忽略：{e}", file=sys.stderr)
+        return {}
+
+
+def load_genre_map():
+    """流派 → 分类的映射表（只写有把握的，拿不准就留给人工分类）。"""
+    if not GENRE_FILE.exists():
+        return {}
+    try:
+        data = json.loads(GENRE_FILE.read_text(encoding="utf-8"))
+        return {str(k).strip().lower(): str(v).strip() for k, v in data.items() if str(v).strip()}
+    except Exception as e:
+        print(f"流派映射表解析失败，忽略：{e}", file=sys.stderr)
+        return {}
+
+
+def category_from_genres(genres, gmap):
+    """按流派猜分类，命中第一个映射就返回；全都没把握则返回空串。"""
+    for g in genres or []:
+        gl = str(g).strip().lower()
+        if gl in gmap:
+            return gmap[gl]
+        for key, cat in gmap.items():
+            if key and key in gl:
+                return cat
+    return ""
 
 
 def parse_filename(stem):
@@ -136,28 +179,33 @@ def build():
             old_map = {}
 
     cat_map = load_categories()
+    genre_map = load_genre_map()
+    state = load_scrape_state()
 
     tracks = []
     for path in iter_audio_files(AUDIO_ROOT):
         rel_path = path.relative_to(AUDIO_ROOT)
         rel_repo = path.as_posix()
         parts = rel_path.parts
-        # 优先级：分类表（相对路径 → 文件名） > 目录名 > 未分类
-        category = (cat_map.get(rel_repo) or cat_map.get(path.stem)
-                    or cat_map.get(path.name)
-                    or (parts[0] if len(parts) > 1 else DEFAULT_CATEGORY))
-
-        tags = read_tags(path)
-        fa, ft = parse_filename(path.stem)
-
         src_q = quote(rel_repo, safe="/")
         prev = old_map.get(src_q) or {}
+        tags = read_tags(path)
+        fa, ft = parse_filename(path.stem)
+        genres = (tags.get("genres")
+                  or [g for g in ((state.get(rel_repo) or {}).get("genres") or []) if g]
+                  or [g for g in (prev.get("genres") or []) if g])
+        # 优先级：人工分类表（相对路径 → 文件名） > 数据源流派映射 > 目录名 > 未分类
+        category = (cat_map.get(rel_repo) or cat_map.get(path.stem)
+                    or cat_map.get(path.name)
+                    or category_from_genres(genres, genre_map)
+                    or (parts[0] if len(parts) > 1 else DEFAULT_CATEGORY))
         track = {
             "id": make_id(rel_repo),
             "title": tags["title"] or prev.get("title") or ft,
             "artist": tags["artist"] or prev.get("artist") or fa,
             "album": tags["album"] or prev.get("album") or "",
             "category": category,
+            "genres": genres,
             "desc": "",
             "duration": int(tags["duration"] or prev.get("duration") or 0),
             "src": src_q,

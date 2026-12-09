@@ -78,7 +78,7 @@ def save_state(state):
 def read_tags(path):
     info = {
         "title": "", "artist": "", "album": "", "duration": 0,
-        "mb_recording": "", "mb_release": "", "mb_artist": ""
+        "genres": [], "mb_recording": "", "mb_release": "", "mb_artist": ""
     }
 
     try:
@@ -96,6 +96,9 @@ def read_tags(path):
         info["title"] = pick("title")
         info["artist"] = pick("artist")
         info["album"] = pick("album")
+        g = pick("genre")
+        if g:
+            info["genres"] = [x.strip().lower() for x in g.replace(";", ",").split(",") if x.strip()]
         try:
             info["duration"] = round(float(easy.info.length), 2)
         except Exception:
@@ -129,6 +132,12 @@ def read_tags(path):
     try:
         getter = getattr(raw.tags, "get", None)
         if callable(getter):
+            g = raw.tags.get("genre")
+            if g:
+                if isinstance(g, list):
+                    g = ";".join(str(x) for x in g)
+                info["genres"] = [x.strip().lower() for x in str(g).replace(";", ",").split(",") if x.strip()]
+
             for key, attr in (
                 ("musicbrainz_trackid", "mb_recording"),
                 ("musicbrainz_albumid", "mb_release"),
@@ -274,10 +283,20 @@ def extract_recording_info(recording):
     releases = recording.get("releases") or []
     if releases:
         album = releases[0].get("title") or ""
+    genres = []
+    for t in (recording.get("genres") or []):
+        name = (t.get("name") if isinstance(t, dict) else t) or ""
+        if str(name).strip():
+            genres.append(str(name).strip().lower())
+    for t in (recording.get("tags") or []):
+        name = (t.get("name") if isinstance(t, dict) else t) or ""
+        if str(name).strip() and str(name).strip().lower() not in genres:
+            genres.append(str(name).strip().lower())
     return {
         "title": title,
         "artist": artist,
         "album": album,
+        "genres": genres,
         "mb_recording": recording.get("id") or "",
         "mb_release": pick_release(recording),
     }
@@ -394,9 +413,10 @@ def fetch_cover_caa(release_mbid):
     return None
 
 
-def fetch_cover_itunes(artist, title):
+def fetch_itunes_song(artist, title):
+    """问 iTunes 要这首歌的流派和封面地址，一次请求拿全，别重复查。"""
     if not title:
-        return None
+        return {}
     term = f"{artist} {title}".strip()
     try:
         r = requests.get(
@@ -408,10 +428,27 @@ def fetch_cover_itunes(artist, title):
         r.raise_for_status()
         results = r.json().get("results") or []
         if not results:
-            return None
-        art = results[0].get("artworkUrl100", "")
-        if not art:
-            return None
+            return {}
+        item = results[0]
+        return {
+            "genre": str(item.get("primaryGenreName") or "").strip(),
+            "artist": str(item.get("artistName") or "").strip(),
+            "album": str(item.get("collectionName") or "").strip(),
+            "artwork": str(item.get("artworkUrl100") or ""),
+        }
+    except Exception as e:
+        log(f"  [warn] iTunes 查询失败: {e}")
+        return {}
+    finally:
+        time.sleep(ITUNES_SLEEP)
+
+
+def fetch_cover_itunes(artist, title, song=None):
+    song = song or fetch_itunes_song(artist, title)
+    art = song.get("artwork")
+    if not art:
+        return None
+    try:
         hd = art.replace("100x100bb", "600x600bb")
         r = requests.get(hd, timeout=REQ_TIMEOUT, headers={"User-Agent": USER_AGENT})
         r.raise_for_status()
@@ -419,8 +456,6 @@ def fetch_cover_itunes(artist, title):
     except Exception as e:
         log(f"  [warn] iTunes 封面失败: {e}")
         return None
-    finally:
-        time.sleep(ITUNES_SLEEP)
 
 
 def save_cover(path, data, mime):
@@ -491,7 +526,7 @@ def write_tags(path, meta):
         if audio.tags is None:
             audio.add_tags()
         changed = False
-        for key in ("title", "artist", "album"):
+        for key in ("title", "artist", "album", "genre"):
             val = (meta.get(key) or "").strip()
             if not val:
                 continue
@@ -594,6 +629,7 @@ def main():
         meta = {"title": title, "artist": artist, "album": album, "duration": tags["duration"]}
 
         # 封面
+        itunes_song = {}
         existing = find_existing_cover(path)
         if existing:
             log(f"  封面已存在: {existing.name}")
@@ -605,7 +641,8 @@ def main():
                 cover = fetch_cover_caa(mb_info["mb_release"])
                 source = "caa"
             if not cover:
-                cover = fetch_cover_itunes(artist, title)
+                itunes_song = fetch_itunes_song(artist, title)
+                cover = fetch_cover_itunes(artist, title, itunes_song)
                 source = "itunes"
             if cover:
                 raw, mime = cover
@@ -631,6 +668,24 @@ def main():
             else:
                 log("  [warn] 未找到歌词")
                 entry["lyrics"] = None
+
+        # 流派：文件标签 / MusicBrainz / iTunes 依次兜底，写回文件，manifest 就能自动分类
+        genres = list(tags.get("genres") or [])
+        for g in (mb_info.get("genres") or []):
+            if g not in genres:
+                genres.append(g)
+        if not genres and entry.get("genres"):
+            genres = list(entry["genres"])
+        if not genres:
+            if not itunes_song:
+                itunes_song = fetch_itunes_song(artist, title)
+            g = itunes_song.get("genre")
+            if g:
+                genres = [g.strip().lower()]
+        if genres:
+            log(f"  流派: {', '.join(genres)}")
+            meta["genre"] = genres[0] if len(genres) == 1 else ", ".join(genres[:3])
+        entry["genres"] = genres
 
         write_tags(path, meta)
 

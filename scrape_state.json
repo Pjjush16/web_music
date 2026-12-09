@@ -26,6 +26,9 @@
     "album": "",
     "artist": "Higher",
     "cover": "Higher - Tobu.jpg",
+    "genres": [
+      "house"
+    ],
     "lyrics": null,
     "mb_recording": "",
     "mb_release": "",
@@ -59,6 +62,9 @@
     "album": "",
     "artist": "Nevada",
     "cover": "Nevada - Vicetone.jpg",
+    "genres": [
+      "dance"
+    ],
     "lyrics": "Nevada - Vicetone.lrc",
     "mb_recording": "",
     "mb_release": "",
@@ -81,6 +87,9 @@
     "album": "",
     "artist": "水手",
     "cover": "水手 - 郑智化.jpg",
+    "genres": [
+      "mandopop"
+    ],
     "lyrics": "水手 - 郑智化.lrc",
     "mb_recording": "",
     "mb_release": "",
@@ -114,6 +123,9 @@
     "album": "",
     "artist": "起风了",
     "cover": "起风了 - 周深.jpg",
+    "genres": [
+      "mandopop"
+    ],
     "lyrics": "起风了 - 周深.lrc",
     "mb_recording": "",
     "mb_release": "",
