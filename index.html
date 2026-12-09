@@ -828,18 +828,23 @@
         if (j === idx) lines[j].classList.add('active'); else lines[j].classList.remove('active');
       }
       if (idx >= 0 && lines[idx] && !userScrolling) {
-        var top = lines[idx].offsetTop - npViewLyrics.offsetHeight / 2 + lines[idx].offsetHeight / 2;
+        var top = lines[idx].offsetTop + lines[idx].offsetHeight / 2 - npViewLyrics.clientHeight / 2;
+        var maxTop = npViewLyrics.scrollHeight - npViewLyrics.clientHeight;
+        top = Math.max(0, Math.min(top, maxTop));
         npViewLyrics.scrollTop = top;
       }
     }
   }
 
-  npViewLyrics.addEventListener('scroll', function () {
-    if (npViewLyrics.style.scrollBehavior === 'auto') return;
+  // 只有用户真正动手（滚轮 / 触摸）才暂停自动跟随，避免把程序化滚动误判成用户操作
+  function markUserScroll() {
     userScrolling = true;
     clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(function () { userScrolling = false; }, 4000);
-  }, { passive: true });
+    scrollTimer = setTimeout(function () { userScrolling = false; }, 3000);
+  }
+  npViewLyrics.addEventListener('wheel', markUserScroll, { passive: true });
+  npViewLyrics.addEventListener('touchstart', markUserScroll, { passive: true });
+  npViewLyrics.addEventListener('touchmove', markUserScroll, { passive: true });
 
   function initCoverFlow() {
     let html = '';
