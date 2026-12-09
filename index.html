@@ -211,13 +211,16 @@
   .np-info h2{font-size:clamp(1.3rem,3.2vw,1.7rem);font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e0e0e0;margin-bottom:4px;}
   .np-info p{font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:rgba(255,255,255,0.5);}
 
-  .np-view-lyrics{position:absolute;top:0;left:0;right:0;bottom:140px;display:block;opacity:0;pointer-events:none;transition:opacity .3s;overflow-y:auto;scrollbar-width:none;padding:30vh 0 20vh;box-sizing:border-box;scroll-behavior:smooth;-webkit-mask-image:linear-gradient(to bottom,transparent 0%,black 15%,black 85%,transparent 100%);mask-image:linear-gradient(to bottom,transparent 0%,black 15%,black 85%,transparent 100%);}
-  .np-view-lyrics.hidden{display:none;}
-  .np-view-lyrics.active{opacity:1;pointer-events:auto;}
+  /* 不用 mask-image：遮罩会让整片歌词每帧重绘（实测 16ms/帧），改成滚动停下后按位置算行透明度 */
+  .np-lyrics-mask{position:absolute;top:0;left:0;right:0;bottom:140px;overflow:hidden;opacity:0;pointer-events:none;transition:opacity .3s;}
+  .np-lyrics-mask.hidden{display:none;}
+  .np-lyrics-mask.active{opacity:1;pointer-events:auto;}
+  .np-view-lyrics{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding:30vh 0 20vh;box-sizing:border-box;scroll-behavior:auto;-webkit-overflow-scrolling:touch;}
   .np-view-lyrics::-webkit-scrollbar{display:none;}
   #np-lyrics-content{display:flex;flex-direction:column;align-items:center;width:100%;}
-  .lyric-line{font-size:1.1rem;line-height:1.6;color:rgba(255,255,255,.3);text-align:center;padding:12px 0;transition:color .3s,transform .3s;font-weight:600;}
-  .lyric-line.active{color:rgba(255,255,255,.85);font-size:1.25rem;font-weight:800;transform:scale(1.02);}
+  .lyric-line{font-size:1.1rem;line-height:1.6;color:rgba(255,255,255,.3);text-align:center;padding:12px 0;transition:color .3s;font-weight:600;}
+  /* 高亮只改颜色和 transform，字号/字重不动，避免每换一句就整列表重排 */
+  .lyric-line.active{color:rgba(255,255,255,.92);transform:scale(1.12);}
 
   .np-progress-row{display:flex;align-items:center;gap:12px;width:100%;max-width:320px;font-size:.75rem;color:rgba(255,255,255,.4);margin-bottom:16px;}
   
@@ -275,7 +278,8 @@
     .np-vinyl{width:min(240px,55vw);height:min(240px,55vw);margin-left:calc(min(240px,55vw) * -0.5);}
     .np-btn{width:44px;height:44px;}
     .np-btn.np-main{width:56px;height:56px;}
-    .np-view-lyrics{bottom:120px;padding:25vh 0 15vh;}
+    .np-lyrics-mask{bottom:120px;}
+    .np-view-lyrics{padding:25vh 0 15vh;}
   }
 
   /* ========================================================
@@ -332,7 +336,7 @@
     .np-info h2 { font-size: 2.2rem; text-align: left; }
     .np-info p { font-size: 1rem; text-align: left; }
 
-    .np-view-lyrics {
+    .np-lyrics-mask {
       grid-area: lyrics;
       position: relative !important;
       inset: auto !important;
@@ -342,15 +346,15 @@
       display: block !important;
       opacity: 1 !important;
       pointer-events: auto !important;
-      padding: 15vh 0;
       background: rgba(255, 255, 255, 0.03);
       border-radius: 24px;
       border: 1px solid rgba(255, 255, 255, 0.05);
       box-shadow: inset 0 0 20px rgba(0,0,0,0.2);
     }
+    .np-view-lyrics { padding: 15vh 0; }
 
     .lyric-line { font-size: 1.4rem; padding: 16px 0; }
-    .lyric-line.active { font-size: 1.7rem; }
+    .lyric-line.active { transform: scale(1.14); }
 
     .np-progress-row {
       grid-area: progress;
@@ -382,12 +386,10 @@
     .np-info h2 { font-size: 1.2rem; }
     .np-info p { font-size: 0.8rem; }
 
-    .np-view-lyrics { 
-      padding: 10vh 0; 
-      border-radius: 12px;
-    }
+    .np-lyrics-mask { border-radius: 12px; }
+    .np-view-lyrics { padding: 10vh 0; }
     .lyric-line { font-size: 1rem; padding: 8px 0; }
-    .lyric-line.active { font-size: 1.1rem; }
+    .lyric-line.active { transform: scale(1.08); }
 
     .np-progress-row { max-width: 80%; margin-bottom: 8px; }
     .np-btn { width: 42px; height: 42px; }
@@ -456,7 +458,7 @@
         <p id="np-artist">—</p>
       </div>
     </div>
-    <div class="np-view-lyrics hidden" id="np-view-lyrics"><div id="np-lyrics-content"><div class="lyric-line active">暂无歌词</div></div></div>
+    <div class="np-lyrics-mask hidden" id="np-lyrics-mask"><div class="np-view-lyrics" id="np-view-lyrics"><div id="np-lyrics-content"><div class="lyric-line active">暂无歌词</div></div></div></div>
     <div class="np-progress-row">
       <span id="np-cur">0:00</span>
       <div class="np-bar" id="np-bar">
@@ -547,6 +549,7 @@
   var npLyricsContent = document.getElementById('np-lyrics-content');
   var npViewCover = document.getElementById('np-view-cover');
   var npViewLyrics = document.getElementById('np-view-lyrics');
+  var npLyricsMask = document.getElementById('np-lyrics-mask');
   var npToggleLyricsBtn = document.getElementById('np-toggle-lyrics');
   var npPlayBtn = document.getElementById('np-play');
   var npPrevBtn = document.getElementById('np-prev');
@@ -853,6 +856,7 @@
     if (Math.abs(diff) < 0.8) {
       npViewLyrics.scrollTop = lyricTargetTop;
       lyricTargetTop = null;
+      applyLyricFade();
       return;
     }
     npViewLyrics.scrollTop += diff * ease;
@@ -863,11 +867,31 @@
     if (lyricRAF) { cancelAnimationFrame(lyricRAF); lyricRAF = null; }
   }
 
+  // 滚动停下后一次性按可见位置给各行算透明度，替代原来的 mask-image（省掉每帧整片重绘）
+  function applyLyricFade() {
+    var lines = npLyricsContent.children;
+    if (!lines.length) return;
+    var rect = npViewLyrics.getBoundingClientRect();
+    if (!rect.height) return;
+    var half = rect.height / 2;
+    for (var i = 0; i < lines.length; i++) {
+      var r = lines[i].getBoundingClientRect();
+      var d = Math.abs(r.top + r.height / 2 - rect.top - half) / half;
+      var f = d <= 0.35 ? 1 : Math.max(0, (1 - (d - 0.35) / 0.62));
+      lines[i].style.opacity = f > 0.98 ? '' : f.toFixed(2);
+    }
+  }
+  function clearLyricFade() {
+    var lines = npLyricsContent.children;
+    for (var i = 0; i < lines.length; i++) lines[i].style.opacity = '';
+  }
+
   // 只有用户真正动手（滚轮 / 触摸）才暂停自动跟随，避免把程序化滚动误判成用户操作
   function markUserScroll() {
     userScrolling = true;
+    clearLyricFade();
     clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(function () { userScrolling = false; }, 3000);
+    scrollTimer = setTimeout(function () { userScrolling = false; applyLyricFade(); }, 3000);
   }
   npViewLyrics.addEventListener('wheel', markUserScroll, { passive: true });
   npViewLyrics.addEventListener('touchstart', markUserScroll, { passive: true });
@@ -1405,6 +1429,9 @@
     npViewCover.classList.remove('hidden');
     npViewLyrics.classList.add('hidden');
     npViewLyrics.classList.remove('active');
+    npLyricsMask.classList.add('hidden');
+    npLyricsMask.classList.remove('active');
+    setTimeout(applyLyricFade, 350);
     npToggleLyricsBtn.classList.remove('active');
 
     if (historyState !== 'np') {
@@ -1484,14 +1511,17 @@
 
   npToggleLyricsBtn.addEventListener('click', () => {
     if (npViewCover.classList.contains('hidden')) {
+      npLyricsMask.classList.remove('active');
       npViewLyrics.classList.remove('active');
-      setTimeout(() => npViewLyrics.classList.add('hidden'), 300);
+      setTimeout(() => { npLyricsMask.classList.add('hidden'); npViewLyrics.classList.add('hidden'); }, 300);
       npViewCover.classList.remove('hidden');
       npToggleLyricsBtn.classList.remove('active');
     } else {
       npViewCover.classList.add('hidden');
+      npLyricsMask.classList.remove('hidden');
       npViewLyrics.classList.remove('hidden');
-      void npViewLyrics.offsetWidth;
+      void npLyricsMask.offsetWidth;
+      npLyricsMask.classList.add('active');
       npViewLyrics.classList.add('active');
       npToggleLyricsBtn.classList.add('active');
       if (isPlaying || currentLyricIndex !== -1) updateLyricsHighlight(audio.currentTime);
