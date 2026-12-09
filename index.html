@@ -1371,16 +1371,31 @@
   }
 
   // 更新缓冲进度条
-  function updateBuffered() {
-    if (!audio.buffered || audio.buffered.length === 0) return;
+  function nativeBufferedPct() {
+    if (!audio.buffered || audio.buffered.length === 0) return null;
     var d = audio.duration;
-    if (!isFinite(d) || d <= 0) return;
-    
-    var bufferedEnd = audio.buffered.end(audio.buffered.length - 1);
-    var percent = (bufferedEnd / d) * 100;
-    
-    seekBuffer.style.width = percent + '%';
-    npBuffer.style.width = percent + '%';
+    if (!isFinite(d) || d <= 0) return null;
+    if (audio.buffered.start(0) > 0.5) return null;
+    return Math.min(100, (audio.buffered.end(0) / d) * 100);
+  }
+
+  function updateBuffered() {
+    var t = getTrack(currentId);
+    var src = t ? pickSrc(t) : '';
+    var cached = src ? cacheProgress[src] : null;
+    var pct = null;
+
+    if (cached != null) {
+      // 浅色段 = 真正下载进 Cache API 的比例；没下完绝不画到底
+      pct = Math.max(0, Math.min(1, cached)) * 100;
+    } else if (!window.caches || (src && cacheFailed[src])) {
+      // 没有 Cache API 或缓存失败的环境，才退回浏览器原生缓冲
+      pct = nativeBufferedPct();
+    }
+    if (pct == null) pct = 0;
+
+    seekBuffer.style.width = pct + '%';
+    npBuffer.style.width = pct + '%';
   }
 
   function syncPlayUI() {
@@ -1790,6 +1805,10 @@
   function pickSrc(t){ return t ? t.src : ''; }
   var localBlobUrls = {};
   var localJobs = {};
+  // 自己统计的“真正缓存进度”：0~1，浅色段只信这个，不信浏览器嘴里的 buffered
+  var cacheProgress = {};
+  var cacheFailed = {};
+  var cacheProgressPaintAt = 0;
   var rangeCache = {};
   var bufferingTrackId = null;
 
@@ -1801,7 +1820,7 @@
     return rangeCache[url];
   }
 
-  function readAll(res, total){
+  function readAll(res, total, src){
     if (!res.body || !res.body.getReader) {
       return res.blob();
     }
@@ -1811,9 +1830,13 @@
         if (step.done) return new Blob(chunks, { type: res.headers.get('content-type') || 'audio/mpeg' });
         chunks.push(step.value);
         got += step.value.length;
-        if (total && bufferingTrackId) {
-          var t = getTrack(bufferingTrackId);
-          if (t) pbArtist.textContent = '本地缓冲 ' + Math.round(Math.min(0.99, got / total) * 100) + '%';
+        if (total && src) {
+          cacheProgress[src] = Math.min(0.999, got / total);
+          var now = performance.now();
+          if (now - cacheProgressPaintAt > 120) {
+            cacheProgressPaintAt = now;
+            updateBuffered();
+          }
         }
         return pump();
       });
@@ -1828,14 +1851,16 @@
       ? caches.open(AUDIO_CACHE).then(function(c){ return c.match(src); }).catch(function(){ return null; })
       : Promise.resolve(null);
     var p = hitPromise.then(function(hit){
-      if (hit) return hit.blob();
+      if (hit) { cacheProgress[src] = 1; updateBuffered(); return hit.blob(); }
       var total = 0;
+      cacheProgress[src] = 0;
+      updateBuffered();
       return fetch(src, { headers: { Range: 'bytes=0-' }, cache: 'no-store' }).then(function(res){
         if (!res.ok) throw new Error('HTTP ' + res.status);
         var cr = res.headers.get('content-range');
         total = cr ? Number(cr.split('/')[1]) : Number(res.headers.get('content-length') || 0);
         if (total) rangeCache[src] = Promise.resolve(true);
-        return readAll(res, total);
+        return readAll(res, total, src);
       }).then(function(blob){
         if (window.caches) {
           caches.open(AUDIO_CACHE).then(function(c){
@@ -1848,8 +1873,10 @@
         return blob;
       });
     }).then(function(blob){
+      cacheProgress[src] = 1;
       var u = URL.createObjectURL(blob);
       localBlobUrls[src] = u;
+      updateBuffered();
       return u;
     });
     localJobs[src] = p;
@@ -1886,7 +1913,9 @@
       audio.addEventListener('loadedmetadata', onMeta);
     }).catch(function(err){
       bufferingTrackId = null;
+      cacheFailed[pickSrc(t)] = true;
       console.warn('本地缓存音频失败', err);
+      updateBuffered();
       updatePlayerUI(t);
     });
   }
