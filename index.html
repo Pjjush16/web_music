@@ -1136,7 +1136,6 @@
         id: s.id || ('s' + i), title: s.title || '未命名', artist: s.artist || '',
         album: s.album || '', category: s.category || '未分类',
         src: resolveAsset(s.src, baseUrl), cover: resolveAsset(s.cover, baseUrl),
-        srcOpus: s.srcOpus ? resolveAsset(s.srcOpus, baseUrl) : '',
         lyrics: looksLikeLRC(s.lyrics) ? s.lyrics : resolveAsset(s.lyrics, baseUrl)
       }));
   }
@@ -1643,15 +1642,7 @@
   // 静态 MP3 的 Range 请求本身由 <audio> 发，代码里看不到；这里显式探测服务端是否真的支持
   // 断点传输，不支持（被 CDN/代理吃掉 Range）时改成本地 Blob 播放，保证进度条可跳。
   var AUDIO_CACHE = 'music-audio-v1';
-  var opusSupport = null;
-  function audioCanOpus(){
-    if (opusSupport === null) opusSupport = audio.canPlayType('audio/webm; codecs="opus"') !== '';
-    return opusSupport;
-  }
-  function pickSrc(t){
-    if (!t) return '';
-    return (t.srcOpus && audioCanOpus()) ? t.srcOpus : t.src;
-  }
+  function pickSrc(t){ return t ? t.src : ''; }
   var localBlobUrls = {};
   var localJobs = {};
   var rangeCache = {};

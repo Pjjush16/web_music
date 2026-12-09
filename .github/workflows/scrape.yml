@@ -32,7 +32,7 @@ jobs:
       - name: Install system deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libchromaprint-tools
+          sudo apt-get install -y --no-install-recommends libchromaprint-tools ffmpeg
 
       - name: Install Python deps
         run: |

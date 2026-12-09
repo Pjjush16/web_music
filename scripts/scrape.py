@@ -28,7 +28,7 @@ from mutagen import File as MutagenFile
 from mutagen.flac import Picture
 from mutagen.id3 import APIC
 
-AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma"}
+AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma", ".webm"}
 AUDIO_ROOT = Path("audio")
 STATE_FILE = Path("scrape_state.json")
 COVER_EXTS = [".jpg", ".jpeg", ".png"]

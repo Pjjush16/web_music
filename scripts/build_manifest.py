@@ -17,11 +17,32 @@ except ImportError:
     print("缺少依赖：pip install mutagen", file=sys.stderr)
     sys.exit(1)
 
-AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma"}
+AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma", ".webm"}
 AUDIO_ROOT = Path("audio")
 OUTPUT = Path("manifest.json")
 DEFAULT_CATEGORY = "未分类"
 COVER_EXTS = [".jpg", ".jpeg", ".png"]
+
+
+def probe_ffprobe(path):
+    """WebM/Opus 里 mutagen 读不了标签，用 ffprobe 兜底。"""
+    info = {"title": "", "artist": "", "album": "", "duration": 0}
+    try:
+        import subprocess, json
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:format_tags=title,artist,album", "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=20,
+        )
+        fmt = (json.loads(r.stdout or "{}") or {}).get("format", {})
+        tags = {str(k).lower(): v for k, v in (fmt.get("tags") or {}).items()}
+        info["title"] = tags.get("title", "")
+        info["artist"] = tags.get("artist", "")
+        info["album"] = tags.get("album", "")
+        info["duration"] = round(float(fmt.get("duration") or 0), 2)
+    except Exception:
+        pass
+    return info
 
 
 def read_tags(path):
@@ -29,25 +50,31 @@ def read_tags(path):
     try:
         audio = MutagenFile(str(path), easy=True)
     except Exception:
-        return info
-    if audio is None:
-        return info
+        audio = None
 
-    def pick(key):
-        val = audio.tags.get(key) if audio.tags else None
-        if isinstance(val, list):
-            return str(val[0]).strip() if val else ""
-        if isinstance(val, str):
-            return val.strip()
-        return ""
+    if audio is not None:
+        def pick(key):
+            val = audio.tags.get(key) if audio.tags else None
+            if isinstance(val, list):
+                return str(val[0]).strip() if val else ""
+            if isinstance(val, str):
+                return val.strip()
+            return ""
 
-    info["title"] = pick("title")
-    info["artist"] = pick("artist")
-    info["album"] = pick("album")
-    try:
-        info["duration"] = round(float(audio.info.length), 2)
-    except Exception:
-        pass
+        info["title"] = pick("title")
+        info["artist"] = pick("artist")
+        info["album"] = pick("album")
+        try:
+            info["duration"] = round(float(audio.info.length), 2)
+        except Exception:
+            pass
+
+    if not info["title"] or not info["duration"]:
+        fb = probe_ffprobe(path)
+        info["title"] = info["title"] or fb["title"]
+        info["artist"] = info["artist"] or fb["artist"]
+        info["album"] = info["album"] or fb["album"]
+        info["duration"] = info["duration"] or fb["duration"]
     return info
 
 
@@ -86,6 +113,15 @@ def build():
         write_manifest([])
         return
 
+    # 旧清单里的元数据兜底：WebM 里的标签解析不到时沿用上一次的正确值
+    old_map = {}
+    if OUTPUT.exists():
+        try:
+            for t in json.loads(OUTPUT.read_text(encoding="utf-8")).get("tracks", []):
+                old_map[t.get("src", "")] = t
+        except Exception:
+            old_map = {}
+
     tracks = []
     for path in iter_audio_files(AUDIO_ROOT):
         rel_path = path.relative_to(AUDIO_ROOT)
@@ -96,21 +132,18 @@ def build():
         tags = read_tags(path)
         fa, ft = parse_filename(path.stem)
 
+        src_q = quote(rel_repo, safe="/")
+        prev = old_map.get(src_q) or {}
         track = {
             "id": make_id(rel_repo),
-            "title": tags["title"] or ft,
-            "artist": tags["artist"] or fa,
-            "album": tags["album"] or "",
+            "title": tags["title"] or prev.get("title") or ft,
+            "artist": tags["artist"] or prev.get("artist") or fa,
+            "album": tags["album"] or prev.get("album") or "",
             "category": category,
             "desc": "",
-            "duration": int(tags["duration"] or 0),
-            "src": quote(rel_repo, safe="/"),
+            "duration": int(tags["duration"] or prev.get("duration") or 0),
+            "src": src_q,
         }
-
-        # 同名的 Opus/WebM 作为「体积更小、可字节跳转」的备选源
-        opus = path.with_suffix(".webm")
-        if opus.exists():
-            track["srcOpus"] = quote(opus.as_posix(), safe="/")
 
         cover = find_sidecar(path, COVER_EXTS)
         if cover:
