@@ -22,7 +22,8 @@
       "duration": 208,
       "src": "audio/Nevada%20-%20Vicetone.m4a",
       "srcOpus": "audio/Nevada%20-%20Vicetone.webm",
-      "cover": "audio/Nevada%20-%20Vicetone.jpg"
+      "cover": "audio/Nevada%20-%20Vicetone.jpg",
+      "lyrics": "audio/Nevada%20-%20Vicetone.lrc"
     },
     {
       "id": "b4ce38c9d60b",
