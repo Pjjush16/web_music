@@ -21,6 +21,17 @@
     "status": "ok",
     "title": "Higher"
   },
+  "audio/Higher - Tobu.webm": {
+    "acoustid_used": false,
+    "album": "",
+    "artist": "Higher",
+    "cover": "Higher - Tobu.jpg",
+    "lyrics": null,
+    "mb_recording": "",
+    "mb_release": "",
+    "status": "ok",
+    "title": "Tobu"
+  },
   "audio/Nevada - Vicetone.aac": {
     "acoustid_used": false,
     "album": "Nevada (slowed + reverb)",
@@ -43,6 +54,17 @@
     "status": "ok",
     "title": "Nevada"
   },
+  "audio/Nevada - Vicetone.webm": {
+    "acoustid_used": false,
+    "album": "",
+    "artist": "Nevada",
+    "cover": "Nevada - Vicetone.jpg",
+    "lyrics": "Nevada - Vicetone.lrc",
+    "mb_recording": "",
+    "mb_release": "",
+    "status": "ok",
+    "title": "Vicetone"
+  },
   "audio/水手 - 郑智化.mp3": {
     "acoustid_used": false,
     "album": "让我拥抱你入梦 让风吹 水手（黑胶版）",
@@ -53,6 +75,17 @@
     "mb_release": "",
     "status": "ok",
     "title": "水手"
+  },
+  "audio/水手 - 郑智化.webm": {
+    "acoustid_used": false,
+    "album": "",
+    "artist": "水手",
+    "cover": "水手 - 郑智化.jpg",
+    "lyrics": "水手 - 郑智化.lrc",
+    "mb_recording": "",
+    "mb_release": "",
+    "status": "ok",
+    "title": "郑智化"
   },
   "audio/起风了 - 周深.aac": {
     "acoustid_used": false,
@@ -75,5 +108,16 @@
     "mb_release": "",
     "status": "ok",
     "title": "起风了"
+  },
+  "audio/起风了 - 周深.webm": {
+    "acoustid_used": false,
+    "album": "",
+    "artist": "起风了",
+    "cover": "起风了 - 周深.jpg",
+    "lyrics": "起风了 - 周深.lrc",
+    "mb_recording": "",
+    "mb_release": "",
+    "status": "ok",
+    "title": "周深"
   }
 }
