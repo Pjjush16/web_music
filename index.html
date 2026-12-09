@@ -68,6 +68,27 @@
   .settings-btn:hover { transform: rotate(18deg); color: var(--text); }
   .settings-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
 
+  /* ==================== 分类栏 ==================== */
+  .category-bar {
+    display: flex; align-items: center; gap: 8px; padding: 0 24px 6px;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+    -webkit-overflow-scrolling: touch; flex-shrink: 0; z-index: 100;
+  }
+  .category-bar::-webkit-scrollbar { display: none; }
+  .cat-chip {
+    flex: 0 0 auto; height: 30px; padding: 0 12px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+    font-size: .78rem; font-weight: 600; line-height: 1;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+    cursor: pointer; transition: color .18s, background .18s, border-color .18s, transform .18s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .cat-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+  .cat-chip:active { transform: scale(.96); }
+  .cat-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .cat-chip .cnt { font-size: .66rem; font-weight: 500; opacity: .55; font-variant-numeric: tabular-nums; }
+  .cat-chip.active .cnt { opacity: .8; }
+
   /* ==================== 3D Cover Flow ==================== */
   .main-stage {
     flex: 1; display: flex; align-items: center; justify-content: center;
@@ -137,6 +158,12 @@
     transition: transform 0.2s;
   }
   .pb-cover:hover { transform: scale(1.05); }
+  .pb-cat {
+    display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 6px;
+    font-size: .62rem; font-weight: 600; letter-spacing: .02em;
+    background: var(--accent-soft); color: var(--accent); line-height: 1.5;
+  }
+  .pb-cat[hidden] { display: none; }
   .pb-cover img { width: 100%; height: 100%; object-fit: cover; position: relative; z-index: 1; }
   .pb-cover::before { content: '♪'; position: absolute; font-size: 1.2rem; color: var(--text-3); z-index: 0; }
   .pb-cover.has-cover::before { display: none; }
@@ -220,6 +247,13 @@
   /* 高亮只改颜色和 transform，字号/字重不动，避免每换一句就整列表重排 */
   .lyric-line.active{color:rgba(255,255,255,.92);transform:scale(1.12);}
 
+  .np-cat {
+    display: inline-block; margin-top: 8px; padding: 2px 10px; border-radius: 999px;
+    font-size: .7rem; font-weight: 600; letter-spacing: .04em;
+    background: rgba(255,255,255,.12); color: rgba(255,255,255,.72);
+    border: 1px solid rgba(255,255,255,.12);
+  }
+  .np-cat[hidden] { display: none; }
   .np-progress-row{display:flex;align-items:center;gap:12px;width:100%;max-width:320px;font-size:.75rem;color:rgba(255,255,255,.4);margin-bottom:16px;}
   
   /* 全屏进度条热区与缓冲 */
@@ -414,6 +448,8 @@
     </button>
   </header>
 
+  <nav class="category-bar" id="category-bar" aria-label="分类筛选"></nav>
+
   <main class="main-stage">
     <div class="cover-stage" id="cover-stage">
       <div class="cover-track" id="cover-track"></div>
@@ -429,6 +465,7 @@
       <div class="pb-info">
         <div class="pb-title" id="pb-title">未在播放</div>
         <div class="pb-artist" id="pb-artist">请选择曲目</div>
+        <span class="pb-cat" id="pb-category" hidden></span>
       </div>
     </div>
     <div class="pb-controls">
@@ -463,6 +500,7 @@
       <div class="np-info">
         <h2 id="np-title">—</h2>
         <p id="np-artist">—</p>
+        <span class="np-cat" id="np-category" hidden></span>
       </div>
     </div>
     <div class="np-lyrics-mask hidden" id="np-lyrics-mask"><div class="np-view-lyrics" id="np-view-lyrics"><div id="np-lyrics-content"><div class="lyric-line active">暂无歌词</div></div></div></div>
@@ -534,6 +572,8 @@
   var pbCoverImg = document.getElementById('pb-cover-img');
   var pbTitle = document.getElementById('pb-title');
   var pbArtist = document.getElementById('pb-artist');
+  var pbCategory = document.getElementById('pb-category');
+  var categoryBar = document.getElementById('category-bar');
   var btnPlay = document.getElementById('btn-play');
   var btnPrev = document.getElementById('btn-prev');
   var btnNext = document.getElementById('btn-next');
@@ -553,6 +593,7 @@
   var npVinylDisc = document.getElementById('np-vinyl-disc');
   var npTitle = document.getElementById('np-title');
   var npArtist = document.getElementById('np-artist');
+  var npCategory = document.getElementById('np-category');
   var npLyricsContent = document.getElementById('np-lyrics-content');
   var npViewCover = document.getElementById('np-view-cover');
   var npViewLyrics = document.getElementById('np-view-lyrics');
@@ -603,6 +644,9 @@
   var SOURCE_KEY = 'yaonet_manifest_v3';
   var PLAYER_KEY = 'yaonet_player_state_v1';
   var THEME_KEY = 'yaonet_theme';
+  var CATEGORY_KEY = 'yaonet_category_v1';
+  var allTracks = [];          // 全量曲库
+  var activeCategory = '';     // '' = 全部
   var sourceState = { manifestUrl: '' };
 
   function esc(s){
@@ -614,7 +658,8 @@
     return m + ':' + (sec < 10 ? '0' : '') + sec;
   }
   function getTrack(id){
-    for (var i = 0; i < tracks.length; i++){ if (tracks[i].id === id) return tracks[i]; }
+    for (var i = 0; i < allTracks.length; i++){ if (allTracks[i].id === id) return allTracks[i]; }
+    for (var j = 0; j < tracks.length; j++){ if (tracks[j].id === id) return tracks[j]; }
     return null;
   }
   function absoluteUrl(url){
@@ -904,6 +949,79 @@
   npViewLyrics.addEventListener('touchstart', markUserScroll, { passive: true });
   npViewLyrics.addEventListener('touchmove', markUserScroll, { passive: true });
 
+  function collectCategories(){
+    var map = {}, order = [];
+    allTracks.forEach(function(t){
+      var c = (t.category || '未分类').trim() || '未分类';
+      if (!map[c]) { map[c] = []; order.push(c); }
+      map[c].push(t);
+    });
+    return { map: map, order: order };
+  }
+
+  function renderCategoryBar(){
+    if (!categoryBar) return;
+    var info = collectCategories();
+    var cats = info.order.slice().sort(function(a, b){
+      return info.map[b].length - info.map[a].length || a.localeCompare(b, 'zh-Hans-CN');
+    });
+    var html = '<button type="button" class="cat-chip' + (activeCategory ? '' : ' active') + '" data-cat="">'
+             + '全部<span class="cnt">' + allTracks.length + '</span></button>';
+    cats.forEach(function(c){
+      html += '<button type="button" class="cat-chip' + (activeCategory === c ? ' active' : '') + '" data-cat="' + esc(c) + '">'
+            + esc(c) + '<span class="cnt">' + info.map[c].length + '</span></button>';
+    });
+    categoryBar.innerHTML = html;
+  }
+
+  function applyCategory(cat, skipRender){
+    activeCategory = cat || '';
+    tracks = activeCategory
+      ? allTracks.filter(function(t){ return ((t.category || '未分类').trim() || '未分类') === activeCategory; })
+      : allTracks.slice();
+    if (!tracks.length) { activeCategory = ''; tracks = allTracks.slice(); }
+
+    var idx = -1;
+    for (var i = 0; i < tracks.length; i++){ if (tracks[i].id === currentId) { idx = i; break; } }
+    logicalCenter = idx >= 0 ? idx : 0;
+    // 切到别的分类后，当前播放的曲子被筛掉了：把播放器切到新分类第一首（不自动播放）
+    if (idx < 0 && currentId && tracks.length) {
+      var nt = tracks[0];
+      currentId = nt.id;
+      audio.pause();
+      audio.src = pickSrc(nt);
+      audio.load();
+      updatePlayerUI(nt);
+      savePlayerState();
+    }
+    currentOffset = 0;
+    isAnimatingScroll = false;
+
+    renderCategoryBar();
+    // 首次进场或清单刚加载完：先把第一首塞进播放器（不自动播放）
+    if (!currentId && tracks.length) {
+      currentId = tracks[0].id;
+      audio.src = pickSrc(getTrack(currentId));
+      audio.load();
+      updatePlayerUI(getTrack(currentId));
+    }
+    if (skipRender) return;
+    initCoverFlow();
+  }
+
+  function setCategory(cat){
+    try { localStorage.setItem(CATEGORY_KEY, cat || ''); } catch(e){}
+    applyCategory(cat);
+  }
+
+  categoryBar.addEventListener('click', function(e){
+    var chip = e.target.closest('.cat-chip');
+    if (!chip) return;
+    var cat = chip.getAttribute('data-cat') || '';
+    if (cat === activeCategory) return;
+    setCategory(cat);
+  });
+
   function initCoverFlow() {
     let html = '';
     for (let i = -4; i <= 4; i++) {
@@ -921,6 +1039,28 @@
     let closestSlot = -1;
     let minDist = Infinity;
     const cards = coverTrack.querySelectorAll('.cover-card');
+
+    // 曲目少于 9 首时（比如筛到某个分类只剩两首），
+    // 环形排布会在两侧重复同一张封面，这里按「离中心越近优先」去重
+    const seen = {};
+    Array.from(cards)
+      .sort((a, b) => Math.abs(parseInt(a.getAttribute('data-slot'), 10)) - Math.abs(parseInt(b.getAttribute('data-slot'), 10)))
+      .forEach(card => {
+        const i = parseInt(card.getAttribute('data-slot'), 10);
+        let ri = (logicalCenter + i) % N;
+        if (ri < 0) ri += N;
+        const key = tracks[ri] && tracks[ri].id;
+        if (!key) return;
+        if (seen[key]) card.setAttribute('data-dup', '1');
+        else { seen[key] = 1; card.removeAttribute('data-dup'); }
+      });
+
+    cards.forEach(card => {
+      if (card.getAttribute('data-dup') === '1') {
+        card.style.opacity = '0';
+        card.style.pointerEvents = 'none';
+      }
+    });
 
     cards.forEach(card => {
       const i = parseInt(card.getAttribute('data-slot'), 10);
@@ -1089,7 +1229,9 @@
     if (card) {
       const slot = parseInt(card.getAttribute('data-slot'), 10);
       if (slot === 0) {
-        togglePlay();
+        const cur = tracks[logicalCenter];
+        if (cur && cur.id !== currentId) syncPlayerToCurrent();
+        else togglePlay();
       } else {
         animateToOffset(slot);
       }
@@ -1144,17 +1286,17 @@
     fetchFirstAvailable(buildCandidates(sourceState.manifestUrl))
       .then(res => {
         currentManifestUrl = res.url;
-        tracks = normalizeSongs(res.data.tracks, absoluteUrl(res.url));
-        if (!tracks.length) throw new Error('清单中没有可用曲目（缺少 src 字段）');
-        logicalCenter = ((logicalCenter % tracks.length) + tracks.length) % tracks.length;
+        allTracks = normalizeSongs(res.data.tracks, absoluteUrl(res.url));
+        if (!allTracks.length) throw new Error('清单中没有可用曲目（缺少 src 字段）');
+        try { activeCategory = localStorage.getItem(CATEGORY_KEY) || ''; } catch(e){ activeCategory = ''; }
 
+        applyCategory(activeCategory, true);
         applyRestoredPlayerState();
         if (!currentId && tracks.length) {
           currentId = tracks[0].id;
           logicalCenter = 0;
           updatePlayerUI(getTrack(currentId));
         }
-        
         initCoverFlow();
       })
       .catch(e => {
@@ -1166,6 +1308,8 @@
     if (!t) {
       pbTitle.textContent = '未在播放';
       pbArtist.textContent = '请选择曲目';
+      if (pbCategory) pbCategory.hidden = true;
+      if (npCategory) npCategory.hidden = true;
       pbCoverImg.style.display = 'none';
       pbCover.classList.remove('has-cover');
       pbCover.style.background = 'var(--border)';
@@ -1194,6 +1338,9 @@
     }
     npTitle.textContent = t.title;
     npArtist.textContent = (t.artist || '') + (t.album ? ' · ' + t.album : '');
+    var catName = (t.category || '未分类').trim() || '未分类';
+    if (pbCategory) { pbCategory.textContent = catName; pbCategory.hidden = false; }
+    if (npCategory) { npCategory.textContent = catName; npCategory.hidden = false; }
 
     updateTrackColors(t);
     loadLyrics(t);
@@ -1265,8 +1412,16 @@
         var t = getTrack(state.trackId);
         if (t) {
           currentId = t.id;
-          logicalCenter = tracks.findIndex(x => x.id === t.id);
-          if (logicalCenter === -1) logicalCenter = 0;
+          var ridx = -1;
+          for (var ri = 0; ri < tracks.length; ri++){ if (tracks[ri].id === t.id) { ridx = ri; break; } }
+          // 恢复的曲目若被当前分类筛掉，自动切回「全部」，免得播放器和封面错位
+          if (ridx === -1 && activeCategory) {
+            activeCategory = '';
+            try { localStorage.setItem(CATEGORY_KEY, ''); } catch(e){}
+            applyCategory('', true);
+            for (var rj = 0; rj < tracks.length; rj++){ if (tracks[rj].id === t.id) { ridx = rj; break; } }
+          }
+          logicalCenter = ridx === -1 ? 0 : ridx;
           updatePlayerUI(t);
           audio.src = pickSrc(t);
           var seekTo = state.currentTime || 0;

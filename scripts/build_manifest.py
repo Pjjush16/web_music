@@ -21,6 +21,7 @@ AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma", 
 AUDIO_ROOT = Path("audio")
 OUTPUT = Path("manifest.json")
 DEFAULT_CATEGORY = "未分类"
+CATEGORY_FILE = Path("scripts/categories.json")
 COVER_EXTS = [".jpg", ".jpeg", ".png"]
 
 
@@ -78,6 +79,18 @@ def read_tags(path):
     return info
 
 
+def load_categories():
+    """人工分类表：key 可以是相对路径，也可以是去掉扩展名的文件名。"""
+    if not CATEGORY_FILE.exists():
+        return {}
+    try:
+        data = json.loads(CATEGORY_FILE.read_text(encoding="utf-8"))
+        return {str(k): str(v).strip() for k, v in data.items() if str(v).strip()}
+    except Exception as e:
+        print(f"分类表解析失败，忽略：{e}", file=sys.stderr)
+        return {}
+
+
 def parse_filename(stem):
     if " - " in stem:
         a, t = stem.split(" - ", 1)
@@ -122,12 +135,17 @@ def build():
         except Exception:
             old_map = {}
 
+    cat_map = load_categories()
+
     tracks = []
     for path in iter_audio_files(AUDIO_ROOT):
         rel_path = path.relative_to(AUDIO_ROOT)
         rel_repo = path.as_posix()
         parts = rel_path.parts
-        category = parts[0] if len(parts) > 1 else DEFAULT_CATEGORY
+        # 优先级：分类表（相对路径 → 文件名） > 目录名 > 未分类
+        category = (cat_map.get(rel_repo) or cat_map.get(path.stem)
+                    or cat_map.get(path.name)
+                    or (parts[0] if len(parts) > 1 else DEFAULT_CATEGORY))
 
         tags = read_tags(path)
         fa, ft = parse_filename(path.stem)
