@@ -124,8 +124,6 @@
   .bar-spectrum {
     position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 56px;
     pointer-events: none; z-index: -1;
-    -webkit-mask-image: linear-gradient(to top, black 30%, transparent 100%);
-    mask-image: linear-gradient(to top, black 30%, transparent 100%);
   }
 
   .pb-row-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -190,7 +188,7 @@
   .np-close-btn { left: 24px; }
   .np-lyric-btn { right: 24px; }
 
-  .np-spectrum{position:absolute;left:0;right:0;bottom:0;width:100vw;height:130px;pointer-events:none;z-index:1;-webkit-mask-image:linear-gradient(to top, black 30%, transparent 100%);mask-image:linear-gradient(to top, black 30%, transparent 100%);}
+  .np-spectrum{position:absolute;left:0;right:0;bottom:0;width:100vw;height:130px;pointer-events:none;z-index:1;}
   .np-content{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;width:100%;max-width:720px;padding:0 24px;max-height:calc(100vh - 100px);}
   .np-view-cover{display:flex;flex-direction:column;align-items:center;transition:opacity .3s,transform .3s;width:100%;}
   .np-view-cover.hidden{opacity:0;pointer-events:none;transform:scale(.95);}
@@ -201,7 +199,7 @@
 
   .np-vinyl{width:min(280px,52vw);height:min(280px,52vw);margin-left:calc(min(280px,52vw) * -0.5);position:relative;z-index:1;animation:vinylIn .55s cubic-bezier(.22,1,.36,1) .08s both;}
   @keyframes vinylIn{from{transform:translateX(-45%) scale(.84) rotate(-18deg);opacity:0}to{transform:translateX(0) scale(1) rotate(0);opacity:1}}
-  .np-vinyl-disc{width:100%;height:100%;border-radius:50%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.10),transparent 46%),repeating-radial-gradient(circle at center,#1d1d1d 0 1px,#0d0d0d 1px 3px);position:relative;animation:spin 10s linear infinite;animation-play-state:paused;}
+  .np-vinyl-disc{width:100%;height:100%;border-radius:50%;will-change:transform;backface-visibility:hidden;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.10),transparent 46%),repeating-radial-gradient(circle at center,#1d1d1d 0 1px,#0d0d0d 1px 3px);position:relative;animation:spin 10s linear infinite;animation-play-state:paused;}
   .now-playing.is-playing .np-vinyl-disc{animation-play-state:running}
   @keyframes spin{to{transform:rotate(360deg)}}
   .np-vinyl-disc::before{content:'';position:absolute;width:45%;height:45%;border-radius:50%;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--vinyl-label,var(--np-primary));background-size:cover;background-position:center;box-shadow:inset 0 0 0 1px rgba(0,0,0,.22);}
@@ -270,6 +268,7 @@
   .doc-panel pre{margin:0;font-family:var(--mono);font-size:.8rem;white-space:pre-wrap;word-break:break-word;color:var(--text-2);}
 
   @media (max-width: 820px) {
+    .np-backdrop{backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);}
     .pb-cover{width:40px;height:40px;}
     .cover-stage{height:280px;}
     .cover-card{width:min(200px,50vw);height:min(200px,50vw);margin-left:calc(min(200px,50vw) / -2);margin-top:calc(min(200px,50vw) / -2);}
@@ -395,6 +394,14 @@
     .np-btn { width: 42px; height: 42px; }
     .np-btn.np-main { width: 50px; height: 50px; }
   }
+
+  /* 掉帧兜底：只降载，不改布局 */
+  .now-playing.np-lite .np-vinyl-disc{animation:none;}
+  .now-playing.np-lite .np-vinyl{animation:none;}
+  .now-playing.np-lite .np-backdrop{backdrop-filter:blur(10px) saturate(120%);-webkit-backdrop-filter:blur(10px) saturate(120%);}
+  .now-playing.np-lite .np-cover{box-shadow:0 16px 36px rgba(0,0,0,.28);}
+
+  #perf-hud{position:fixed;left:8px;bottom:8px;z-index:9999;display:none;background:rgba(0,0,0,.65);color:#8f8;font:12px/1.3 ui-monospace,monospace;padding:5px 8px;border-radius:8px;pointer-events:none;white-space:pre;}
 </style>
 </head>
 <body>
@@ -1282,6 +1289,40 @@
   var isSpectrumRunning = false;
   var lastSpectrumTime = 0;
 
+  // ---- 帧率监测与降载兜底（封面视图出现掉帧时自动减负，恢复后自动还原）----
+  var npLite = false, perfEma = 0, baseEma = 0, badFrames = 0, goodFrames = 0;
+  var perfHud = null, debugPerf = /(?:\?|&)debug=1/.test(location.search);
+  if (debugPerf) {
+    perfHud = document.createElement('div');
+    perfHud.id = 'perf-hud';
+    perfHud.style.display = 'block';
+    document.body.appendChild(perfHud);
+  }
+  function setNpLite(on) {
+    if (npLite === on) return;
+    npLite = on;
+    npModal.classList.toggle('np-lite', on);
+    // 尺寸变了，下一帧重设画布分辨率
+    npSpectrumCanvas.width = 0; barSpectrumCanvas.width = 0;
+  }
+  function trackPerf(dt) {
+    if (!dt || dt > 100) return;
+    perfEma = perfEma ? perfEma * 0.9 + dt * 0.1 : dt;
+    if (!npOpen) { baseEma = baseEma ? baseEma * 0.9 + dt * 0.1 : dt; return; }
+    var ref = baseEma || 16.66;
+    if (perfEma > ref * 1.3 + 1) {
+      badFrames++; goodFrames = 0;
+      if (badFrames > 30 && !npLite) setNpLite(true);
+    } else {
+      goodFrames++; badFrames = 0;
+      if (goodFrames > 180 && npLite) setNpLite(false);
+    }
+    if (perfHud) {
+      perfHud.textContent = 'fps ' + (1000 / perfEma).toFixed(0) + '  frame ' + perfEma.toFixed(1) + 'ms' +
+        '  base ' + (1000 / (baseEma || 16.66)).toFixed(0) + '\nlite ' + (npLite ? 'ON' : 'off');
+    }
+  }
+
   function setupAnalyser() {
     if (audioCtx) return;
     var AC = window.AudioContext || window.webkitAudioContext;
@@ -1314,6 +1355,7 @@
 
   function drawSpectrum(canvas, ctx, data, isFullScreen) {
     var dpr = window.devicePixelRatio || 1;
+    dpr = Math.min(dpr, npLite ? 1.5 : 2);
     var w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     var cw = Math.round(w * dpr), ch = Math.round(h * dpr);
@@ -1336,7 +1378,8 @@
     
     var grad = ctx.createLinearGradient(0, h, 0, 0);
     grad.addColorStop(0, `rgba(${spectrumColor.join(',')}, 0.65)`);
-    grad.addColorStop(1, `rgba(${spectrumColorLight.join(',')}, 0.25)`);
+    grad.addColorStop(0.45, `rgba(${spectrumColorLight.join(',')}, 0.38)`);
+    grad.addColorStop(1, `rgba(${spectrumColorLight.join(',')}, 0)`);
     ctx.fillStyle = grad;
 
     for (var i=0; i<bars; i++){
@@ -1362,9 +1405,11 @@
   function loopSpectrum(now) {
     if (!isSpectrumRunning) return;
     
+    var rawDt = lastSpectrumTime ? now - lastSpectrumTime : 16.66;
     if (!lastSpectrumTime) lastSpectrumTime = now;
     var dt = Math.min(now - lastSpectrumTime, 50);
     lastSpectrumTime = now;
+    trackPerf(rawDt);
 
     if (isPlaying) {
       if (analyser && freqData) {
