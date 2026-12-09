@@ -9,6 +9,7 @@
       "desc": "",
       "duration": 213,
       "src": "audio/Higher%20-%20Tobu.m4a",
+      "srcOpus": "audio/Higher%20-%20Tobu.webm",
       "cover": "audio/Higher%20-%20Tobu.jpg"
     },
     {
@@ -20,6 +21,7 @@
       "desc": "",
       "duration": 208,
       "src": "audio/Nevada%20-%20Vicetone.m4a",
+      "srcOpus": "audio/Nevada%20-%20Vicetone.webm",
       "cover": "audio/Nevada%20-%20Vicetone.jpg"
     },
     {
@@ -31,6 +33,7 @@
       "desc": "",
       "duration": 292,
       "src": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.mp3",
+      "srcOpus": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.webm",
       "cover": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.jpg",
       "lyrics": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.lrc"
     },
@@ -43,6 +46,7 @@
       "desc": "",
       "duration": 311,
       "src": "audio/%E8%B5%B7%E9%A3%8E%E4%BA%86%20-%20%E5%91%A8%E6%B7%B1.m4a",
+      "srcOpus": "audio/%E8%B5%B7%E9%A3%8E%E4%BA%86%20-%20%E5%91%A8%E6%B7%B1.webm",
       "cover": "audio/%E8%B5%B7%E9%A3%8E%E4%BA%86%20-%20%E5%91%A8%E6%B7%B1.jpg",
       "lyrics": "audio/%E8%B5%B7%E9%A3%8E%E4%BA%86%20-%20%E5%91%A8%E6%B7%B1.lrc"
     }

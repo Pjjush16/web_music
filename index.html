@@ -1020,7 +1020,7 @@
     
     if (currentId !== t.id) {
       currentId = t.id;
-      audio.src = t.src;
+      audio.src = pickSrc(t);
       audio.play().catch(e => console.warn(e));
       updatePlayerUI(t);
       savePlayerState();
@@ -1136,6 +1136,7 @@
         id: s.id || ('s' + i), title: s.title || '未命名', artist: s.artist || '',
         album: s.album || '', category: s.category || '未分类',
         src: resolveAsset(s.src, baseUrl), cover: resolveAsset(s.cover, baseUrl),
+        srcOpus: s.srcOpus ? resolveAsset(s.srcOpus, baseUrl) : '',
         lyrics: looksLikeLRC(s.lyrics) ? s.lyrics : resolveAsset(s.lyrics, baseUrl)
       }));
   }
@@ -1268,7 +1269,7 @@
           logicalCenter = tracks.findIndex(x => x.id === t.id);
           if (logicalCenter === -1) logicalCenter = 0;
           updatePlayerUI(t);
-          audio.src = t.src;
+          audio.src = pickSrc(t);
           var seekTo = state.currentTime || 0;
           audio.addEventListener('loadedmetadata', function onMeta(){
             audio.removeEventListener('loadedmetadata', onMeta);
@@ -1593,9 +1594,11 @@
     }
     // 流不可随机定位：seekable 为空，且服务端确实不支持 Range → 切本地缓存
     var t = getTrack(currentId);
-    if (!t || localBlobUrls[t.src]) return;
+    if (!t) return;
+    var curSrc = pickSrc(t);
+    if (localBlobUrls[curSrc]) return;
     if (audio.seekable && audio.seekable.length === 0 && isFinite(audio.duration)) {
-      probeRange(t.src).then(function(ranged){
+      probeRange(curSrc).then(function(ranged){
         if (!ranged && currentId === t.id && audio.seekable.length === 0) {
           switchToLocalAudio(t, audio.currentTime, !audio.paused);
         } else if (ranged) {
@@ -1640,6 +1643,15 @@
   // 静态 MP3 的 Range 请求本身由 <audio> 发，代码里看不到；这里显式探测服务端是否真的支持
   // 断点传输，不支持（被 CDN/代理吃掉 Range）时改成本地 Blob 播放，保证进度条可跳。
   var AUDIO_CACHE = 'music-audio-v1';
+  var opusSupport = null;
+  function audioCanOpus(){
+    if (opusSupport === null) opusSupport = audio.canPlayType('audio/webm; codecs="opus"') !== '';
+    return opusSupport;
+  }
+  function pickSrc(t){
+    if (!t) return '';
+    return (t.srcOpus && audioCanOpus()) ? t.srcOpus : t.src;
+  }
   var localBlobUrls = {};
   var localJobs = {};
   var rangeCache = {};
@@ -1673,24 +1685,25 @@
   }
 
   function loadLocalAudio(t){
-    if (localBlobUrls[t.src]) return Promise.resolve(localBlobUrls[t.src]);
-    if (localJobs[t.src]) return localJobs[t.src];
+    var src = pickSrc(t);
+    if (localBlobUrls[src]) return Promise.resolve(localBlobUrls[src]);
+    if (localJobs[src]) return localJobs[src];
     var hitPromise = window.caches
-      ? caches.open(AUDIO_CACHE).then(function(c){ return c.match(t.src); }).catch(function(){ return null; })
+      ? caches.open(AUDIO_CACHE).then(function(c){ return c.match(src); }).catch(function(){ return null; })
       : Promise.resolve(null);
     var p = hitPromise.then(function(hit){
       if (hit) return hit.blob();
       var total = 0;
-      return fetch(t.src, { headers: { Range: 'bytes=0-' }, cache: 'no-store' }).then(function(res){
+      return fetch(src, { headers: { Range: 'bytes=0-' }, cache: 'no-store' }).then(function(res){
         if (!res.ok) throw new Error('HTTP ' + res.status);
         var cr = res.headers.get('content-range');
         total = cr ? Number(cr.split('/')[1]) : Number(res.headers.get('content-length') || 0);
-        if (total) rangeCache[t.src] = Promise.resolve(true);
+        if (total) rangeCache[src] = Promise.resolve(true);
         return readAll(res, total);
       }).then(function(blob){
         if (window.caches) {
           caches.open(AUDIO_CACHE).then(function(c){
-            return c.put(t.src, new Response(blob, { headers: {
+            return c.put(src, new Response(blob, { headers: {
               'Content-Type': blob.type || 'audio/mpeg',
               'Content-Length': String(blob.size)
             }}));
@@ -1700,11 +1713,11 @@
       });
     }).then(function(blob){
       var u = URL.createObjectURL(blob);
-      localBlobUrls[t.src] = u;
+      localBlobUrls[src] = u;
       return u;
     });
-    localJobs[t.src] = p;
-    p.catch(function(){ delete localJobs[t.src]; });
+    localJobs[src] = p;
+    p.catch(function(){ delete localJobs[src]; });
     return p;
   }
 

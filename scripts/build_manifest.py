@@ -107,6 +107,11 @@ def build():
             "src": quote(rel_repo, safe="/"),
         }
 
+        # 同名的 Opus/WebM 作为「体积更小、可字节跳转」的备选源
+        opus = path.with_suffix(".webm")
+        if opus.exists():
+            track["srcOpus"] = quote(opus.as_posix(), safe="/")
+
         cover = find_sidecar(path, COVER_EXTS)
         if cover:
             track["cover"] = quote(cover.as_posix(), safe="/")
