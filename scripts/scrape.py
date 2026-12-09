@@ -458,11 +458,53 @@ def fetch_cover_itunes(artist, title, song=None):
         return None
 
 
+COVER_MAX = 600
+COVER_QUALITY = 82
+
+
+def optimize_cover(path):
+    """封面统一转渐进式 JPEG：先整张糊影再逐层细化，弱网下不会只画出上半截。
+    同时压到 600px / q82，体积一般能砍掉一大半。"""
+    try:
+        from PIL import Image
+    except ImportError:
+        log("  [warn] 未安装 Pillow，跳过封面优化")
+        return path
+    try:
+        before = path.stat().st_size
+        im = Image.open(path)
+        was_prog = bool(im.info.get("progressive"))
+        im = im.convert("RGB")
+        w, h = im.size
+        if max(w, h) > COVER_MAX:
+            im.thumbnail((COVER_MAX, COVER_MAX), Image.LANCZOS)
+        out = path.with_suffix(".jpg")
+        tmp = out.with_name(out.stem + ".opt.jpg")
+        im.save(tmp, "JPEG", quality=COVER_QUALITY, optimize=True,
+                progressive=True, subsampling=1)
+        after = tmp.stat().st_size
+        if was_prog and after >= before:
+            tmp.unlink(missing_ok=True)
+            if out != path:
+                path.unlink(missing_ok=True)
+                path.rename(out)
+            log(f"  [skip] 封面已优化: {out.name} ({after/1024:.0f} KB)")
+            return out
+        tmp.replace(out)
+        if out != path:
+            path.unlink(missing_ok=True)
+        log(f"  封面优化: {out.name} {before/1024:.0f}KB → {after/1024:.0f}KB (渐进式)")
+        return out
+    except Exception as e:
+        log(f"  [warn] 封面优化失败: {e}")
+        return path
+
+
 def save_cover(path, data, mime):
     ext = ".png" if "png" in (mime or "").lower() else ".jpg"
     out = path.with_suffix(ext)
     out.write_bytes(data)
-    return out
+    return optimize_cover(out)
 
 
 # ---------- 歌词 ----------
@@ -633,6 +675,7 @@ def main():
         existing = find_existing_cover(path)
         if existing:
             log(f"  封面已存在: {existing.name}")
+            existing = optimize_cover(existing)
             entry["cover"] = existing.name
         else:
             cover = extract_embedded_cover(path)

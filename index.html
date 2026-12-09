@@ -158,12 +158,6 @@
     transition: transform 0.2s;
   }
   .pb-cover:hover { transform: scale(1.05); }
-  .pb-cat {
-    display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 6px;
-    font-size: .62rem; font-weight: 600; letter-spacing: .02em;
-    background: var(--accent-soft); color: var(--accent); line-height: 1.5;
-  }
-  .pb-cat[hidden] { display: none; }
   .pb-cover img { width: 100%; height: 100%; object-fit: cover; position: relative; z-index: 1; }
   .pb-cover::before { content: '♪'; position: absolute; font-size: 1.2rem; color: var(--text-3); z-index: 0; }
   .pb-cover.has-cover::before { display: none; }
@@ -465,7 +459,6 @@
       <div class="pb-info">
         <div class="pb-title" id="pb-title">未在播放</div>
         <div class="pb-artist" id="pb-artist">请选择曲目</div>
-        <span class="pb-cat" id="pb-category" hidden></span>
       </div>
     </div>
     <div class="pb-controls">
@@ -572,7 +565,6 @@
   var pbCoverImg = document.getElementById('pb-cover-img');
   var pbTitle = document.getElementById('pb-title');
   var pbArtist = document.getElementById('pb-artist');
-  var pbCategory = document.getElementById('pb-category');
   var categoryBar = document.getElementById('category-bar');
   var btnPlay = document.getElementById('btn-play');
   var btnPrev = document.getElementById('btn-prev');
@@ -1308,7 +1300,6 @@
     if (!t) {
       pbTitle.textContent = '未在播放';
       pbArtist.textContent = '请选择曲目';
-      if (pbCategory) pbCategory.hidden = true;
       if (npCategory) npCategory.hidden = true;
       pbCoverImg.style.display = 'none';
       pbCover.classList.remove('has-cover');
@@ -1339,7 +1330,6 @@
     npTitle.textContent = t.title;
     npArtist.textContent = (t.artist || '') + (t.album ? ' · ' + t.album : '');
     var catName = (t.category || '未分类').trim() || '未分类';
-    if (pbCategory) { pbCategory.textContent = catName; pbCategory.hidden = false; }
     if (npCategory) { npCategory.textContent = catName; npCategory.hidden = false; }
 
     updateTrackColors(t);
