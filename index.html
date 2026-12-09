@@ -1334,6 +1334,9 @@
       // 256 点 FFT 每个 bin 约 180Hz，40Hz 以下全挤在 bin 0，低频看着像没声音
       analyser.fftSize = 2048;
       analyser.smoothingTimeConstant = 0.5;
+      // 默认 -30dB 就到顶，真实音乐大半段都在顶格，柱子全糊成一片；拉宽动态范围
+      analyser.minDecibels = -100;
+      analyser.maxDecibels = -15;
       var sourceNode = audioCtx.createMediaElementSource(audio);
       sourceNode.connect(analyser);
       analyser.connect(audioCtx.destination);
@@ -1356,7 +1359,7 @@
       bandRanges.push([b0, b1]);
       var fc = Math.sqrt(f0 * f1);
       // 低频补偿：40Hz 约 2.2 倍，100Hz 约 1.8 倍，250Hz 出头回落到 1
-      var lowBoost = 1 + 0.75 * Math.pow(Math.max(0, 1 - fc / 320), 1.6);
+      var lowBoost = 1 + 0.4 * Math.pow(Math.max(0, 1 - fc / 320), 1.6);
       bandGains.push(lowBoost);
     }
   }
@@ -1415,9 +1418,9 @@
         cnt++;
       }
       var v = cnt ? sum / cnt / 255 : 0;
-      v = Math.pow(v, 0.35);
+      v = Math.pow(v, 1.25);
       
-      var bh = v > 0.01 ? Math.max(2, v * h * 1.25) : 0;
+      var bh = v > 0.01 ? Math.min(h, Math.max(2, v * h)) : 0;
       if (bh > 0) {
         ctx.fillRect(i * actualBarW + gap/2, h - bh, bw, bh);
       }
