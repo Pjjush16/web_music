@@ -1331,12 +1331,34 @@
     try {
       audioCtx = new AC();
       analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
+      // 256 点 FFT 每个 bin 约 180Hz，40Hz 以下全挤在 bin 0，低频看着像没声音
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.5;
       var sourceNode = audioCtx.createMediaElementSource(audio);
       sourceNode.connect(analyser);
       analyser.connect(audioCtx.destination);
       freqData = new Uint8Array(analyser.frequencyBinCount);
+      buildBandTable(audioCtx.sampleRate, analyser.frequencyBinCount);
     } catch(e){ audioCtx = null; analyser = null; }
+  }
+
+  // 64 根柱子改成对数频段：30Hz~16kHz，低频占前 ~8 格，不再只有一格
+  var bandRanges = null, bandGains = null;
+  function buildBandTable(sampleRate, binCount) {
+    var nyq = sampleRate / 2;
+    var fmin = 30, fmax = Math.min(16000, nyq * 0.9);
+    bandRanges = []; bandGains = [];
+    for (var i = 0; i < 64; i++) {
+      var f0 = fmin * Math.pow(fmax / fmin, i / 64);
+      var f1 = fmin * Math.pow(fmax / fmin, (i + 1) / 64);
+      var b0 = Math.max(1, Math.floor(f0 / nyq * binCount));
+      var b1 = Math.max(b0 + 1, Math.min(binCount, Math.ceil(f1 / nyq * binCount)));
+      bandRanges.push([b0, b1]);
+      var fc = Math.sqrt(f0 * f1);
+      // 低频补偿：40Hz 约 2.2 倍，100Hz 约 1.8 倍，250Hz 出头回落到 1
+      var lowBoost = 1 + 0.75 * Math.pow(Math.max(0, 1 - fc / 320), 1.6);
+      bandGains.push(lowBoost);
+    }
   }
 
   function ensureAudioContext() {
@@ -1416,9 +1438,18 @@
         analyser.getByteFrequencyData(freqData);
         var sum = freqData.reduce((a,b)=>a+b, 0);
         if (sum > 100) {
-          for (var i = 0; i < 64; i++) {
-            var idx = Math.floor(i * (freqData.length / 64));
-            targetData[i] = freqData[idx];
+          if (bandRanges) {
+            for (var i = 0; i < 64; i++) {
+              var r = bandRanges[i], s2 = 0;
+              for (var b = r[0]; b < r[1]; b++) { if (freqData[b] > s2) s2 = freqData[b]; }
+              var v2 = (s2 / 255) * bandGains[i];
+              targetData[i] = Math.min(255, v2 * 255);
+            }
+          } else {
+            for (var i = 0; i < 64; i++) {
+              var idx = Math.floor(i * (freqData.length / 64));
+              targetData[i] = freqData[idx];
+            }
           }
         } else {
           var fake = generateFakeData(Date.now());
