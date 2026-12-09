@@ -802,17 +802,16 @@
 
   function renderLyrics(lyrics) {
     currentLyrics = lyrics; currentLyricIndex = -1;
+    stopLyricFollow();
     npViewLyrics.style.scrollBehavior = 'auto';
     npViewLyrics.scrollTop = 0;
 
     if (!lyrics.length) { 
       npLyricsContent.innerHTML = '<div class="lyric-line active">纯音乐，请欣赏</div>'; 
-      npViewLyrics.style.scrollBehavior = '';
       return; 
     }
     npLyricsContent.innerHTML = lyrics.map((l, i) => `<div class="lyric-line" data-index="${i}">${esc(l.text)}</div>`).join('');
     updateLyricsHighlight(audio.currentTime);
-    setTimeout(() => { npViewLyrics.style.scrollBehavior = ''; }, 100);
   }
 
   function updateLyricsHighlight(currentTime) {
@@ -831,9 +830,37 @@
         var top = lines[idx].offsetTop + lines[idx].offsetHeight / 2 - npViewLyrics.clientHeight / 2;
         var maxTop = npViewLyrics.scrollHeight - npViewLyrics.clientHeight;
         top = Math.max(0, Math.min(top, maxTop));
-        npViewLyrics.scrollTop = top;
+        followLyricTo(top);
       }
     }
+  }
+
+  // 歌词跟随：与频谱用同一套指数缓动（每帧 0.35），起手就跟上、约 200ms 内贴到位
+  var lyricTargetTop = null, lyricRAF = null, lyricLastTime = 0;
+  function followLyricTo(top) {
+    lyricTargetTop = top;
+    if (lyricRAF) return;
+    lyricLastTime = 0;
+    lyricRAF = requestAnimationFrame(lyricFollowStep);
+  }
+  function lyricFollowStep(now) {
+    lyricRAF = null;
+    if (lyricTargetTop === null) return;
+    var dt = lyricLastTime ? Math.min(now - lyricLastTime, 50) : 16.66;
+    lyricLastTime = now;
+    var ease = 1 - Math.pow(1 - 0.35, dt / 16.66);
+    var diff = lyricTargetTop - npViewLyrics.scrollTop;
+    if (Math.abs(diff) < 0.8) {
+      npViewLyrics.scrollTop = lyricTargetTop;
+      lyricTargetTop = null;
+      return;
+    }
+    npViewLyrics.scrollTop += diff * ease;
+    lyricRAF = requestAnimationFrame(lyricFollowStep);
+  }
+  function stopLyricFollow() {
+    lyricTargetTop = null;
+    if (lyricRAF) { cancelAnimationFrame(lyricRAF); lyricRAF = null; }
   }
 
   // 只有用户真正动手（滚轮 / 触摸）才暂停自动跟随，避免把程序化滚动误判成用户操作
@@ -1346,7 +1373,10 @@
       else visData[m] = 0;
     }
 
-    if (npOpen) drawSpectrum(npSpectrumCanvas, npSpectrumCtx, visData, true);
+    if (npOpen) {
+      if (isPlaying && currentLyrics.length) updateLyricsHighlight(audio.currentTime);
+      drawSpectrum(npSpectrumCanvas, npSpectrumCtx, visData, true);
+    }
     else drawSpectrum(barSpectrumCanvas, barSpectrumCtx, visData, false);
 
     if (isPlaying || !isAllZero) {
