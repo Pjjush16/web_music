@@ -271,7 +271,7 @@
   .now-playing[hidden]{display:none}
   /* 用封面自身模糊（静态，一次光栅化）替代 backdrop-filter（每帧重算整屏，是主要帧率瓶颈）。
      取色渐变 --np-tint 由 JS 按封面主色生成，叠在模糊封面之上，视觉与原方案一致且始终不透明。 */
-  .np-backdrop{position:absolute;inset:-12%;background-color:var(--bg);background-image:var(--np-tint,linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.85))),var(--np-bg,none);background-size:100% 100%,cover;background-position:center,center;background-repeat:no-repeat,no-repeat;filter:blur(44px) saturate(170%) brightness(.6);animation:npFade .3s ease both;}
+  .np-backdrop{position:absolute;inset:-18%;background-color:var(--bg);background-image:var(--np-tint,linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.85))),var(--np-bg,none);background-size:100% 100%,cover;background-position:center,center;background-repeat:no-repeat,no-repeat;filter:blur(68px) saturate(175%) brightness(.62);animation:npFade .3s ease both;}
   @keyframes npFade{from{opacity:0}to{opacity:1}}
 
   .np-icon-btn{position:absolute;top:22px;z-index:5;width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.1);color:rgba(255,255,255,.7);display:grid;place-items:center;transition:all .2s;backdrop-filter:blur(10px);}
@@ -367,7 +367,7 @@
   .doc-panel pre{margin:0;font-family:var(--mono);font-size:.8rem;white-space:pre-wrap;word-break:break-word;color:var(--text-2);}
 
   @media (max-width: 820px) {
-    .np-backdrop{filter:blur(30px) saturate(150%) brightness(.6);}
+    .np-backdrop{filter:blur(46px) saturate(155%) brightness(.62);}
     .pb-cover{width:40px;height:40px;}
     .cover-stage{height:280px;}
     .cover-card{width:min(200px,50vw);height:min(200px,50vw);margin-left:calc(min(200px,50vw) / -2);margin-top:calc(min(200px,50vw) / -2);}
