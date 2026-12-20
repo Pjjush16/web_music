@@ -556,6 +556,7 @@
       </div>
     </div>
     <div class="pb-controls">
+      <button class="pb-btn" id="btn-shuffle" aria-label="随机一首" title="随机一首 (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M17 3h4v4h-2V6.41l-4.29 4.3-1.42-1.42L17.59 5H17V3zM3 5h4.17l3.42 3.41-1.42 1.42L6.17 7H3V5zm13.41 10.59 1.42 1.42L20 14.59V17h2v-4h-4v2h-1.59zM3 17h3.17l3.42-3.41 1.42 1.42L6.17 19H3v-2z"/></svg></button>
       <button class="pb-btn" id="btn-prev" aria-label="上一首"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 6h2v12H6zM20 6v12l-9-6z"/></svg></button>
       <button class="pb-btn pb-play" id="btn-play" aria-label="播放"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
       <button class="pb-btn" id="btn-next" aria-label="下一首"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M16 6h2v12h-2zM4 6l9 6-9 6z"/></svg></button>
@@ -666,6 +667,7 @@
   var smArtist = document.getElementById('sm-artist');
   var smTags = document.getElementById('sm-tags');
   var ambientEl = document.getElementById('ambient');
+  var btnShuffle = document.getElementById('btn-shuffle');
   var btnPlay = document.getElementById('btn-play');
   var btnPrev = document.getElementById('btn-prev');
   var btnNext = document.getElementById('btn-next');
@@ -1545,6 +1547,19 @@
     animateToOffset(-1);
   }
 
+  // 随机一首：在当前分类里挑一个和当前不同的，按最短方向滚过去
+  function playRandom() {
+    if (!tracks.length) return;
+    var N = tracks.length;
+    if (N === 1) { syncPlayerToCurrent(); return; }
+    var target = logicalCenter, guard = 0;
+    while (target === logicalCenter && guard++ < 100) {
+      target = Math.floor(Math.random() * N);
+    }
+    if (target === logicalCenter) return;
+    jumpToTrack(target);
+  }
+
   function updateProgress() {
     var d = audio.duration, c = audio.currentTime;
     if (isFinite(d) && d > 0) {
@@ -1959,6 +1974,7 @@
   });
 
   btnPlay.addEventListener('click', togglePlay);
+  if (btnShuffle) btnShuffle.addEventListener('click', playRandom);
   btnPrev.addEventListener('click', prevTrack);
   btnNext.addEventListener('click', nextTrack);
   npPlayBtn.addEventListener('click', togglePlay);
@@ -2167,6 +2183,7 @@
     }
     if (e.target.closest('button')) return;
     if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+    if ((e.key === 's' || e.key === 'S') && !npOpen && !e.ctrlKey && !e.metaKey) playRandom();
     if (e.key === 'ArrowRight' && !npOpen) nextTrack();
     if (e.key === 'ArrowLeft' && !npOpen) prevTrack();
   });
