@@ -42,24 +42,19 @@
 ## 曲库是怎么来的
 
 ```
-        audio/ 里放 <歌手> - <歌名>.webm
-                    │
-                    │  git push
-                    ▼
-        GitHub Actions  .github/workflows/scrape.yml
-                    │
-        ┌───────────┴────────────┐
-        ▼                        ▼
-   scrape.py               build_manifest.py
-   补元数据/封面/歌词         扫描 audio/ 生成清单
-        │                        │
-        └───────────┬────────────┘
-                    ▼
-        audio/*.jpg  audio/*.lrc  manifest.json
-                    │
-                    │  自动提交（无变化则跳过）
-                    ▼
-              GitHub Pages  →  播放器
+audio/                  放音频，文件名建议「歌手 - 歌名.webm」
+   │  git push
+   ▼
+GitHub Actions          .github/workflows/scrape.yml 监听 audio/** 与 scripts/**
+   │
+   ├─ scrape.py         补全元数据、封面、歌词，落成同目录的 .jpg / .lrc
+   ├─ build_manifest.py 扫描 audio/，生成 manifest.json
+   │
+   ▼
+自动提交                内容没变就跳过，不产生空提交
+   │
+   ▼
+GitHub Pages            播放器读取 manifest.json
 ```
 
 ### scrape.py：把裸音频补成完整条目
