@@ -1,0 +1,199 @@
+# web_music
+
+**一个不用服务器的个人音乐播放器。** 一个 `index.html` 就是全部前端，曲库是一份 `manifest.json`，音频和封面躺在仓库里，GitHub Pages 负责分发。没有框架、没有构建步骤、没有后端。
+
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](./LICENSE)
+[![Hosted on GitHub Pages](https://img.shields.io/badge/hosted-GitHub%20Pages-222)](https://music.yaonet.de5.net)
+[![No framework](https://img.shields.io/badge/deps-0-brightgreen)](./index.html)
+
+线上地址：<https://music.yaonet.de5.net>
+
+---
+
+## 它是什么
+
+把音频文件丢进 `audio/` 目录，推一下。GitHub Actions 会自动补全元数据、封面和歌词，生成清单，然后提交回来。Pages 下一次构建，歌就出现在播放器里了。
+
+播放器本身读取 `manifest.json` 渲染曲库，清单地址也可以在设置里改成任意 URL（需要目标服务器允许跨域）。
+
+## 功能
+
+**浏览与播放**
+
+- 3D 封面轮播，可拖动、可点击两侧封面切歌，滚轮/方向键翻页
+- 桌面端双栏布局：左侧大轮播加曲目信息，右侧完整曲目列表；窄屏自动收回单列
+- 背景氛围光跟随当前封面取色，切换到冷色歌曲时整页色调跟着变
+- 分类筛选（华语 / 电子 / 粤语…），选择会记住
+- 随机一首：当前分类内随机，且不会连点两次同一首
+
+**全屏 Now Playing**
+
+- 黑胶唱片旋转、封面、标题信息、进度条
+- 实时频谱：Web Audio 分析 + Canvas 逐帧绘制，播放器暂停时用合成波形占位
+- 歌词视图：LRC 逐行高亮，当前句居中跟随，上下按距离渐隐
+
+**一些不起眼但有用的**
+
+- 播放进度持久化，刷新页面回到上次那首歌的那个位置
+- 主题（浅色/深色）、分类、清单地址都存在 localStorage
+- 自适应降载：帧率持续不达标时自动切到轻量模式（限 dpr、简化背景）
+- 快捷键：`空格` 播放/暂停、`S` 随机、`←` `→` 上一首/下一首、`Esc` 关闭全屏
+
+## 曲库是怎么来的
+
+```
+        audio/ 里放 <歌手> - <歌名>.webm
+                    │
+                    │  git push
+                    ▼
+        GitHub Actions  .github/workflows/scrape.yml
+                    │
+        ┌───────────┴────────────┐
+        ▼                        ▼
+   scrape.py               build_manifest.py
+   补元数据/封面/歌词         扫描 audio/ 生成清单
+        │                        │
+        └───────────┬────────────┘
+                    ▼
+        audio/*.jpg  audio/*.lrc  manifest.json
+                    │
+                    │  自动提交（无变化则跳过）
+                    ▼
+              GitHub Pages  →  播放器
+```
+
+### scrape.py：把裸音频补成完整条目
+
+按 Kodi 那类音乐刮削器的思路，识别做三层兜底，前一层命中就不走后面：
+
+1. **标签里的 MusicBrainz Recording ID** —— 精确查询，最可靠
+2. **MusicBrainz 文本搜索** —— 用 artist + title 搜，要求匹配分 ≥ 85
+3. **AcoustID 音频指纹** —— 前两层都失败、且配置了 `ACOUSTID_API_KEY` 时才触发，识别出结果后再用 artist + title 回查 MusicBrainz
+
+拿到 MBID 之后：
+
+- **封面**：Cover Art Archive（基于 release MBID）→ 音频内嵌封面 → iTunes 搜索兜底，最终落成同目录的 `<文件名>.jpg`
+- **歌词**：LRCLIB 查询，落成 `<文件名>.lrc`
+- **标签回写**：只补空缺的 title / artist / album，不覆盖已有值
+
+每个文件处理完记在 `scrape_state.json` 里，重复运行不会反复请求外部接口。各接口之间有固定间隔（MusicBrainz 1.1 秒、Cover Art 0.5 秒等），遵守对方的速率要求。
+
+### build_manifest.py：生成清单
+
+扫描 `audio/`，用 mutagen 读标签；`.webm`/`.opus` 里 mutagen 读不到的东西（时长、部分标签）用 `ffprobe` 兜底。
+
+顺带处理两件容易出错的事：
+
+- 文件名形如 `歌手 - 歌名.webm` 时，标签缺失就从这个格式反推
+- 所有路径都做 URL 编码——中文和空格文件名直接写进 JSON 会取不到
+
+分类按这个优先级决定：
+
+1. `scripts/categories.json` 里人工指定的（相对路径 / 文件名 / 裸文件名都能匹配）
+2. `scripts/genre_map.json` 把英文流派映射成中文分类（`house` → 电子、`mandopop` → 华语…）
+3. 音频所在的子目录名
+4. 都没有就是「未分类」
+
+清单最后按「分类 + 标题」排序，内容没变化时脚本不会重写文件，避免产生空提交。
+
+## 目录结构
+
+```
+web_music/
+├── index.html                # 整个播放器（HTML + CSS + JS 单文件）
+├── manifest.json             # 曲库清单，构建产物
+├── audio/                    # 音频 + 同名封面(.jpg) + 同名歌词(.lrc)
+├── scripts/
+│   ├── scrape.py             # 元数据 / 封面 / 歌词刮削
+│   ├── build_manifest.py     # 生成 manifest.json
+│   ├── categories.json       # 人工分类表（当前为空）
+│   └── genre_map.json        # 英文流派 → 中文分类映射
+├── scrape_state.json         # 刮削缓存，避免重复请求
+├── .github/workflows/
+│   └── scrape.yml            # 推送音频后自动跑上面两个脚本
+├── CNAME                     # 自定义域名
+└── LICENSE                   # AGPL-3.0
+```
+
+## 本地运行
+
+```bash
+python3 -m http.server 8899
+# 打开 http://127.0.0.1:8899
+```
+
+必须走 HTTP，别直接双击 `index.html`。播放器要 `fetch` 清单、音频要支持拖动进度，`file://` 协议下都会被浏览器拦掉。
+
+## 加歌
+
+```bash
+cp "某首歌.webm" "audio/歌手 - 歌名.webm"
+git add audio && git commit -m "add: 某首歌" && git push
+```
+
+推送后 Actions 自动跑（`scrape.yml` 监听 `audio/**`、`scripts/**` 和它自己的改动），几分钟后提交回来，Pages 重新部署。
+
+想本地先刮一遍：
+
+```bash
+pip install requests mutagen pyacoustid pillow
+export ACOUSTID_API_KEY=...      # 可选，不配就只走前两层识别
+python scripts/scrape.py
+python scripts/build_manifest.py
+```
+
+封面和歌词想手动指定也行——脚本会优先使用已存在的同名 `.jpg` / `.lrc`，不会覆盖。
+
+## manifest.json 格式
+
+```json
+{
+  "tracks": [
+    {
+      "id": "151a0d6244c8",
+      "title": "水手",
+      "artist": "郑智化",
+      "album": "让我拥抱你入梦 让风吹 水手（黑胶版）",
+      "category": "华语",
+      "genres": ["mandopop"],
+      "desc": "",
+      "duration": 292,
+      "src": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.webm",
+      "cover": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.jpg",
+      "lyrics": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.lrc"
+    }
+  ]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 由音频相对路径哈希得到，路径不变 id 就不变（播放进度记忆靠它） |
+| `title` / `artist` / `album` | 标签优先，缺失时从文件名反推 |
+| `category` | 分类，决定顶部筛选按钮 |
+| `genres` | 原始流派标签，保留英文，用于展示 |
+| `duration` | 秒，整数 |
+| `src` | 音频地址，相对路径，已 URL 编码 |
+| `cover` / `lyrics` | 可选，同目录有对应文件才出现 |
+
+页面里不写死任何歌曲信息，换一份清单就能变成一个完全不同的播放器。
+
+## 部署
+
+仓库已经配好静态托管：`CNAME` 指向 `music.yaonet.de5.net`，Pages 从 `main` 分支根目录发布。
+
+自己部署的话：仓库设置里开 Pages → 选 main 分支 / root，然后把 `CNAME` 改成你的域名（或删掉它用 `*.github.io`）。
+
+## 性能与兼容性（实测记录）
+
+几个踩过坑的地方，写下来免得以后重复踩：
+
+- **全屏背景不要用 `backdrop-filter`**。它对背后整屏实时采样做大半径模糊，主线程每帧都在重算，实测全屏只剩 6 fps。改成「封面图自身 `filter: blur()` + 取色渐变叠加」，模糊只光栅化一次，回到 50+ fps，视觉几乎一样。
+- **`filter` 层上加 `will-change` 会更慢**。不加时浏览器会缓存模糊结果，标了 `will-change: filter` 或 `translateZ(0)` 反而被当成「随时会变」，每帧重算——实测 50 fps → 17 fps。
+- **全屏频谱的 dpr 上限设成 1.5**。它只有 130px 高，2 倍 dpr 纯粹在烧填充像素。
+- **歌词容器的 `transform` 会改变 `offsetTop` 基准**。加了合成层之后容器成了子元素的 `offsetParent`，`offsetTop` 不再包含顶部 `30vh` 留白，按它算的滚动目标每句都会少滚一段。现在统一用 `getBoundingClientRect` 换算成内容坐标。
+- **音频全是 `.webm`(Opus)，Safari 基本放不了**。iOS 18.4 起才补上 Ogg 容器里的 Opus，WebM 容器至今支持不完整。Safari 用户点播放大概率没反应。自建的话建议用 `.m4a`(AAC)，并在清单里按 `canPlayType` 选源。
+
+## 许可
+
+AGPL-3.0，见 [LICENSE](./LICENSE)。曲库里的音频版权归各自权利人所有，仓库仅作个人使用，不提供任何形式的再分发授权。
