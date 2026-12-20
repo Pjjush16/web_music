@@ -280,7 +280,7 @@
   .np-close-btn { left: 24px; }
   .np-lyric-btn { right: 24px; }
 
-  .np-spectrum{position:absolute;left:0;right:0;bottom:0;width:100vw;height:130px;pointer-events:none;z-index:1;}
+  .np-spectrum{position:absolute;left:0;right:0;bottom:0;width:100vw;height:130px;pointer-events:none;z-index:1;transform:translateZ(0);will-change:transform;}
   .np-content{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;width:100%;max-width:720px;padding:0 24px;max-height:calc(100vh - 100px);}
   .np-view-cover{display:flex;flex-direction:column;align-items:center;transition:opacity .3s,transform .3s;width:100%;}
   .np-view-cover.hidden{opacity:0;pointer-events:none;transform:scale(.95);}
@@ -305,10 +305,10 @@
   .np-lyrics-mask{position:absolute;top:0;left:0;right:0;bottom:140px;overflow:hidden;opacity:0;pointer-events:none;transition:opacity .3s;}
   .np-lyrics-mask.hidden{display:none;}
   .np-lyrics-mask.active{opacity:1;pointer-events:auto;}
-  .np-view-lyrics{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding:30vh 0 20vh;box-sizing:border-box;scroll-behavior:auto;-webkit-overflow-scrolling:touch;}
+  .np-view-lyrics{position:absolute;inset:0;will-change:scroll-position;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding:30vh 0 20vh;box-sizing:border-box;scroll-behavior:auto;-webkit-overflow-scrolling:touch;}
   .np-view-lyrics::-webkit-scrollbar{display:none;}
-  #np-lyrics-content{display:flex;flex-direction:column;align-items:center;width:100%;}
-  .lyric-line{font-size:1.1rem;line-height:1.6;color:rgba(255,255,255,.3);text-align:center;padding:12px 0;transition:color .3s;font-weight:600;}
+  #np-lyrics-content{display:flex;flex-direction:column;align-items:center;width:100%;transform:translateZ(0);will-change:transform;}
+  .lyric-line{font-size:1.1rem;line-height:1.6;color:rgba(255,255,255,.3);text-align:center;padding:12px 0;transform:scale(1);transition:color .3s,transform .38s cubic-bezier(.22,.61,.36,1);font-weight:600;}
   /* 高亮只改颜色和 transform，字号/字重不动，避免每换一句就整列表重排 */
   .lyric-line.active{color:rgba(255,255,255,.92);transform:scale(1.12);}
 
@@ -992,6 +992,7 @@
   // 歌词跟随：与频谱用同一套指数缓动（每帧 0.35），起手就跟上、约 200ms 内贴到位
   var lyricTargetTop = null, lyricRAF = null, lyricLastTime = 0;
   function followLyricTo(top) {
+    ensureLyricMetrics();
     lyricTargetTop = top;
     if (lyricRAF) return;
     lyricLastTime = 0;
@@ -1011,6 +1012,7 @@
       return;
     }
     npViewLyrics.scrollTop += diff * ease;
+    paintLyricFade(npViewLyrics.scrollTop);
     lyricRAF = requestAnimationFrame(lyricFollowStep);
   }
   function stopLyricFollow() {
@@ -1018,19 +1020,47 @@
     if (lyricRAF) { cancelAnimationFrame(lyricRAF); lyricRAF = null; }
   }
 
-  // 滚动停下后一次性按可见位置给各行算透明度，替代原来的 mask-image（省掉每帧整片重绘）
-  function applyLyricFade() {
+  // 行位置缓存：把每行在「内容坐标系」里的位置只算一次，滚动时改用纯数学，不再每帧读 DOM 触发同步重排
+  var lyricMetrics = null, lyricMetricsKey = '';
+  function ensureLyricMetrics() {
     var lines = npLyricsContent.children;
-    if (!lines.length) return;
-    var rect = npViewLyrics.getBoundingClientRect();
-    if (!rect.height) return;
-    var half = rect.height / 2;
+    if (!lines.length) return false;
+    var key = lines.length + '|' + npViewLyrics.scrollHeight + '|' + npViewLyrics.clientHeight;
+    if (lyricMetrics && lyricMetricsKey === key) return true;
+    var vRect = npViewLyrics.getBoundingClientRect();
+    var st = npViewLyrics.scrollTop, arr = [];
     for (var i = 0; i < lines.length; i++) {
       var r = lines[i].getBoundingClientRect();
-      var d = Math.abs(r.top + r.height / 2 - rect.top - half) / half;
-      var f = d <= 0.35 ? 1 : Math.max(0, (1 - (d - 0.35) / 0.62));
-      lines[i].style.opacity = f > 0.98 ? '' : f.toFixed(2);
+      arr.push(r.top - vRect.top + st, r.height);
     }
+    lyricMetrics = arr;
+    lyricMetricsKey = key;
+    return true;
+  }
+
+  // 按给定 scrollTop 直接算各行透明度（只写样式、不读布局），因此可以每帧跟着滚动一起走。
+  // 旧实现只在滚动结束后算一次，肉眼看就是「先滚完、再啪一下上遮罩」。
+  function paintLyricFade(scrollTop) {
+    if (!lyricMetrics) return;
+    var vh = npViewLyrics.clientHeight;
+    if (!vh) return;
+    var half = vh / 2, center = scrollTop + half;
+    var lines = npLyricsContent.children;
+    for (var i = 0, n = lyricMetrics.length >> 1; i < n; i++) {
+      var top = lyricMetrics[i * 2], h = lyricMetrics[i * 2 + 1];
+      var d = Math.abs(top + h / 2 - center) / half;
+      var f = d <= 0.35 ? 1 : 1 - (d - 0.35) / 0.62;
+      if (f < 0) f = 0;
+      var v = f > 0.98 ? '' : f.toFixed(2);
+      var el = lines[i];
+      if (el && el.style.opacity !== v) el.style.opacity = v;
+    }
+  }
+
+  function applyLyricFade() {
+    if (!npLyricsContent.children.length) return;
+    if (!ensureLyricMetrics()) return;
+    paintLyricFade(npViewLyrics.scrollTop);
   }
   function clearLyricFade() {
     var lines = npLyricsContent.children;
