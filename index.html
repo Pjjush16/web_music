@@ -86,9 +86,82 @@
   .cat-chip.active .cnt { opacity: .8; }
 
   /* ==================== 3D Cover Flow ==================== */
+  /* ==================== 主区：桌面两栏 ==================== */
   .main-stage {
-    flex: 1; display: flex; align-items: center; justify-content: center;
-    overflow: hidden; position: relative;
+    flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 372px;
+    gap: 44px; align-items: center;
+    padding: 0 44px; overflow: hidden; position: relative;
+  }
+
+  .stage-left {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-width: 0; width: 100%; height: 100%; overflow: hidden;
+  }
+
+  .stage-meta { text-align: center; margin-top: 4px; max-width: 560px; }
+  .sm-title {
+    font-size: clamp(1.5rem, 2.6vw, 2.05rem); font-weight: 800; letter-spacing: -.02em;
+    line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sm-artist { margin-top: 7px; font-size: .95rem; color: var(--text-2); }
+  .sm-tags { margin-top: 15px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .sm-tag {
+    font-size: .72rem; font-weight: 600; padding: 4px 11px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); line-height: 1.5;
+  }
+  .sm-tag.plain { background: transparent; border: 1px solid var(--border); color: var(--text-3); }
+
+  /* 曲目列表 */
+  .tracklist {
+    max-height: min(520px, 100%);
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    border: 1px solid var(--border); border-radius: 22px;
+    box-shadow: var(--shadow-md);
+    backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .tl-head {
+    padding: 17px 20px 11px; display: flex; justify-content: space-between; align-items: baseline;
+    font-size: .72rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--text-3);
+  }
+  .tl-head .tl-count { font-variant-numeric: tabular-nums; letter-spacing: 0; text-transform: none; }
+  .tl-body { flex: 1; overflow-y: auto; padding: 0 9px 11px; scrollbar-width: thin; }
+  .tl-body::-webkit-scrollbar { width: 6px; }
+  .tl-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .tl-item {
+    display: grid; grid-template-columns: 18px 44px minmax(0, 1fr) auto;
+    align-items: center; gap: 12px; padding: 7px 10px; border-radius: 12px;
+    cursor: pointer; transition: background .18s;
+  }
+  .tl-item:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+  .tl-item.active { background: var(--accent-soft); }
+  .tl-idx { font-size: .73rem; color: var(--text-3); font-variant-numeric: tabular-nums; text-align: center; }
+  .tl-item.active .tl-idx { color: var(--accent); }
+  .tl-thumb {
+    width: 44px; height: 44px; border-radius: 10px; overflow: hidden; flex-shrink: 0;
+    background: var(--accent-soft); display: grid; place-items: center; font-size: .95rem; color: var(--text-3);
+  }
+  .tl-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tl-text { min-width: 0; }
+  .tl-title { font-size: .875rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+  .tl-item.active .tl-title { color: var(--accent); }
+  .tl-sub { font-size: .73rem; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+  .tl-dur { font-size: .73rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+  /* 当前封面漫射出来的背景光，填掉大面积留白 */
+  .ambient {
+    position: fixed; inset: -12%; z-index: 0; pointer-events: none;
+    background-size: cover; background-position: center;
+    filter: blur(90px) saturate(1.6); opacity: .14;
+    transition: opacity .6s;
+  }
+  .app-wrapper { position: relative; z-index: 1; }
+
+  @media (max-width: 1080px) {
+    .main-stage {
+      display: flex; align-items: center; justify-content: center; padding: 0;
+    }
+    .tracklist, .stage-meta { display: none; }
   }
 
   .cover-stage {
@@ -426,12 +499,22 @@
   .now-playing.np-lite .np-cover{box-shadow:0 16px 36px rgba(0,0,0,.28);}
 
   #perf-hud{position:fixed;left:8px;bottom:8px;z-index:9999;display:none;background:rgba(0,0,0,.65);color:#8f8;font:12px/1.3 ui-monospace,monospace;padding:5px 8px;border-radius:8px;pointer-events:none;white-space:pre;}
+  @media (min-width: 1081px) {
+    .cover-stage { height: 430px; }
+    .cover-card {
+      width: 296px; height: 296px;
+      margin-left: -148px; margin-top: -148px;
+    }
+  }
+
 </style>
 
 <link rel="preconnect" href="https://yaonet.de5.net" crossorigin>
 <link rel="stylesheet" href="https://yaonet.de5.net/fonts/manrope/manrope.css">
 </head>
 <body>
+
+<div class="ambient" id="ambient" aria-hidden="true"></div>
 
 <div class="app-wrapper">
   <header class="site-header">
@@ -444,9 +527,21 @@
   <nav class="category-bar" id="category-bar" aria-label="分类筛选"></nav>
 
   <main class="main-stage">
-    <div class="cover-stage" id="cover-stage">
-      <div class="cover-track" id="cover-track"></div>
-    </div>
+    <section class="stage-left">
+      <div class="cover-stage" id="cover-stage">
+        <div class="cover-track" id="cover-track"></div>
+      </div>
+      <div class="stage-meta" id="stage-meta">
+        <div class="sm-title" id="sm-title">未在播放</div>
+        <div class="sm-artist" id="sm-artist">请选择曲目</div>
+        <div class="sm-tags" id="sm-tags"></div>
+      </div>
+    </section>
+
+    <aside class="tracklist" id="tracklist" aria-label="曲目列表">
+      <div class="tl-head"><span>曲目</span><span class="tl-count" id="tl-count"></span></div>
+      <div class="tl-body" id="tl-body"></div>
+    </aside>
   </main>
 </div>
 
@@ -565,6 +660,12 @@
   var pbTitle = document.getElementById('pb-title');
   var pbArtist = document.getElementById('pb-artist');
   var categoryBar = document.getElementById('category-bar');
+  var tlBody = document.getElementById('tl-body');
+  var tlCount = document.getElementById('tl-count');
+  var smTitle = document.getElementById('sm-title');
+  var smArtist = document.getElementById('sm-artist');
+  var smTags = document.getElementById('sm-tags');
+  var ambientEl = document.getElementById('ambient');
   var btnPlay = document.getElementById('btn-play');
   var btnPrev = document.getElementById('btn-prev');
   var btnNext = document.getElementById('btn-next');
@@ -673,7 +774,10 @@
   function getStepWidth() {
     var viewportW = window.innerWidth;
     var isMobile = viewportW <= 820;
-    var cardW = isMobile ? Math.min(200, viewportW * 0.5) : Math.min(240, viewportW * 0.55);
+    // 以实际布局宽度为准，封面尺寸由 CSS 决定（桌面端更大），避免两处写死后不同步
+    var el = coverTrack && coverTrack.querySelector('.cover-card');
+    var cardW = el ? el.offsetWidth : 0;
+    if (!cardW) cardW = isMobile ? Math.min(200, viewportW * 0.5) : Math.min(240, viewportW * 0.55);
     var gap = isMobile ? 16 : 24;
     return cardW + gap;
   }
@@ -965,6 +1069,69 @@
     categoryBar.innerHTML = html;
   }
 
+  // ==================== 曲目列表 ====================
+  function renderTrackList(){
+    if (!tlBody) return;
+    if (tlCount) tlCount.textContent = tracks.length ? tracks.length + ' 首' : '';
+    if (!tracks.length){
+      tlBody.innerHTML = '<div style="padding:18px 12px;font-size:.8rem;color:var(--text-3)">这个分类下还没有曲目</div>';
+      return;
+    }
+    tlBody.innerHTML = tracks.map(function(t, i){
+      var thumb = t.cover
+        ? '<div class="tl-thumb"><img src="' + esc(t.cover) + '" loading="lazy" decoding="async" alt=""></div>'
+        : '<div class="tl-thumb">♪</div>';
+      return '<div class="tl-item" data-index="' + i + '" role="button" tabindex="0">'
+        + '<div class="tl-idx">' + (i + 1) + '</div>'
+        + thumb
+        + '<div class="tl-text">'
+        +   '<div class="tl-title">' + esc(t.title || '未知曲目') + '</div>'
+        +   '<div class="tl-sub">' + esc(t.artist || '未知艺术家') + '</div>'
+        + '</div>'
+        + '<div class="tl-dur">' + fmt(t.duration) + '</div>'
+        + '</div>';
+    }).join('');
+    updateTrackListActive();
+  }
+
+  function updateTrackListActive(){
+    if (!tlBody) return;
+    var items = tlBody.querySelectorAll('.tl-item');
+    for (var i = 0; i < items.length; i++){
+      var idx = parseInt(items[i].getAttribute('data-index'), 10);
+      var t = tracks[idx];
+      items[i].classList.toggle('active', !!(t && currentId === t.id));
+    }
+  }
+
+  // 点列表跳到某一首：选最短方向滚动，避免绕圈
+  function jumpToTrack(i){
+    if (!tracks.length) return;
+    var N = tracks.length;
+    var delta = i - logicalCenter;
+    if (N > 1){
+      while (delta > N / 2) delta -= N;
+      while (delta < -N / 2) delta += N;
+    }
+    if (!delta){ syncPlayerToCurrent(); return; }
+    animateToOffset(currentOffset + delta);
+  }
+
+  if (tlBody){
+    tlBody.addEventListener('click', function(e){
+      var it = e.target.closest('.tl-item');
+      if (!it) return;
+      jumpToTrack(parseInt(it.getAttribute('data-index'), 10));
+    });
+    tlBody.addEventListener('keydown', function(e){
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var it = e.target.closest('.tl-item');
+      if (!it) return;
+      e.preventDefault();
+      jumpToTrack(parseInt(it.getAttribute('data-index'), 10));
+    });
+  }
+
   function applyCategory(cat, skipRender){
     activeCategory = cat || '';
     tracks = activeCategory
@@ -989,6 +1156,7 @@
     isAnimatingScroll = false;
 
     renderCategoryBar();
+    renderTrackList();
     // 首次进场或清单刚加载完：先把第一首塞进播放器（不自动播放）
     if (!currentId && tracks.length) {
       currentId = tracks[0].id;
@@ -1268,6 +1436,8 @@
       .map((s, i) => ({
         id: s.id || ('s' + i), title: s.title || '未命名', artist: s.artist || '',
         album: s.album || '', category: s.category || '未分类',
+        duration: Number(s.duration) || 0,
+        genres: Array.isArray(s.genres) ? s.genres : [],
         src: resolveAsset(s.src, baseUrl), cover: resolveAsset(s.cover, baseUrl),
         lyrics: looksLikeLRC(s.lyrics) ? s.lyrics : resolveAsset(s.lyrics, baseUrl)
       }));
@@ -1303,10 +1473,27 @@
       pbCoverImg.style.display = 'none';
       pbCover.classList.remove('has-cover');
       pbCover.style.background = 'var(--border)';
+      if (smTitle) smTitle.textContent = '未在播放';
+      if (smArtist) smArtist.textContent = '请选择曲目';
+      if (smTags) smTags.innerHTML = '';
       return;
     }
     pbTitle.textContent = t.title;
     pbArtist.textContent = t.artist || '未知艺术家';
+
+    // 左栏曲目信息
+    if (smTitle) smTitle.textContent = t.title || '未知曲目';
+    if (smArtist) smArtist.textContent = [t.artist || '未知艺术家', t.album].filter(Boolean).join(' · ');
+    if (smTags){
+      var _tags = [];
+      if (t.category) _tags.push('<span class="sm-tag">' + esc(t.category) + '</span>');
+      (t.genres || []).forEach(function(g){ _tags.push('<span class="sm-tag plain">' + esc(g) + '</span>'); });
+      if (t.duration) _tags.push('<span class="sm-tag plain">' + fmt(t.duration) + '</span>');
+      smTags.innerHTML = _tags.join('');
+    }
+    // 背景氛围光跟着当前封面走
+    if (ambientEl && t.cover) ambientEl.style.backgroundImage = 'url("' + String(t.cover).replace(/"/g, '%22') + '")';
+    updateTrackListActive();
     if (t.cover) {
       pbCoverImg.src = t.cover;
       pbCoverImg.style.display = 'block';
