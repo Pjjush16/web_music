@@ -981,7 +981,11 @@
         if (j === idx) lines[j].classList.add('active'); else lines[j].classList.remove('active');
       }
       if (idx >= 0 && lines[idx] && !userScrolling) {
-        var top = lines[idx].offsetTop + lines[idx].offsetHeight / 2 - npViewLyrics.clientHeight / 2;
+        // 用「内容坐标」算目标位置，不用 offsetTop：容器一旦带上 transform（合成层加速），
+        // 就会变成子元素的 offsetParent，offsetTop 不再包含顶部 30vh 留白，每句都会少滚那一段。
+        var vr = npViewLyrics.getBoundingClientRect();
+        var lr = lines[idx].getBoundingClientRect();
+        var top = lr.top - vr.top + npViewLyrics.scrollTop + lr.height / 2 - npViewLyrics.clientHeight / 2;
         var maxTop = npViewLyrics.scrollHeight - npViewLyrics.clientHeight;
         top = Math.max(0, Math.min(top, maxTop));
         followLyricTo(top);
@@ -1025,6 +1029,7 @@
   function ensureLyricMetrics() {
     var lines = npLyricsContent.children;
     if (!lines.length) return false;
+    if (!npViewLyrics.clientHeight) return false;
     var key = lines.length + '|' + npViewLyrics.scrollHeight + '|' + npViewLyrics.clientHeight;
     if (lyricMetrics && lyricMetricsKey === key) return true;
     var vRect = npViewLyrics.getBoundingClientRect();
