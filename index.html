@@ -1690,6 +1690,7 @@
 
   // ---- 帧率监测与降载兜底（封面视图出现掉帧时自动减负，恢复后自动还原）----
   var npLite = false, perfEma = 0, baseEma = 0, badFrames = 0, goodFrames = 0;
+  var liteRestores = 0; // 每恢复一次，下次要求更长的平稳期，防止分辨率反复上下跳
   var perfHud = null, debugPerf = /(?:\?|&)debug=1/.test(location.search);
   if (debugPerf) {
     perfHud = document.createElement('div');
@@ -1704,17 +1705,35 @@
     // 尺寸变了，下一帧重设画布分辨率
     npSpectrumCanvas.width = 0; barSpectrumCanvas.width = 0;
   }
+  // 掉帧判定：滚动窗口里"迟到帧占比"，不再拿"关掉全屏时的帧率"当参照——
+  // 降速设备上基线自己就掉了，参照点会跟着一起塌，兜底永远不触发。
+  // 单帧毛刺不算，必须持续掉帧才降载；标称间隔取窗口中位数，60/90/120Hz 都自适应。
+  var frameWin = [];
   function trackPerf(dt) {
-    if (!dt || dt > 100) return;
+    if (!dt || dt > 250) return;
     perfEma = perfEma ? perfEma * 0.9 + dt * 0.1 : dt;
     if (!npOpen) { baseEma = baseEma ? baseEma * 0.9 + dt * 0.1 : dt; return; }
-    var ref = baseEma || 16.66;
-    if (perfEma > ref * 1.3 + 1) {
-      badFrames++; goodFrames = 0;
-      if (badFrames > 24 && !npLite) setNpLite(true);
+
+    frameWin.push(dt);
+    if (frameWin.length > 60) frameWin.shift();
+
+    var sorted = frameWin.slice().sort(function(a,b){ return a-b; });
+    var nominal = sorted[sorted.length >> 1] || 16.7;
+    var late = 0;
+    for (var fi = 0; fi < frameWin.length; fi++) if (frameWin[fi] > nominal * 1.45) late++;
+
+    var ready = frameWin.length >= 30;
+    var ratio = ready ? late / frameWin.length : 0;
+
+    if (ratio > 0.18) {
+      goodFrames = 0;
+      if (!npLite) setNpLite(true);
+    } else if (ratio <= 0.05) {
+      goodFrames++;
+      var needGood = 180 * (1 + liteRestores * 4);
+      if (goodFrames > needGood && npLite) { setNpLite(false); liteRestores++; }
     } else {
-      goodFrames++; badFrames = 0;
-      if (goodFrames > 180 && npLite) setNpLite(false);
+      goodFrames = 0;
     }
     if (perfHud) {
       perfHud.textContent = 'fps ' + (1000 / perfEma).toFixed(0) + '  frame ' + perfEma.toFixed(1) + 'ms' +
@@ -1779,8 +1798,9 @@
 
   function drawSpectrum(canvas, ctx, data, isFullScreen) {
     var dpr = window.devicePixelRatio || 1;
-    // 全屏频谱仅 130px 高，1.5x 已足够清晰；2x 会让每帧填充像素接近翻倍
-    var dprCap = (npLite || isFullScreen) ? 1.5 : 2;
+    // 全屏频谱仅 130px 高，1.5x 已足够清晰；2x 会让每帧填充像素接近翻倍。
+    // 掉帧兜底时必须真的降像素：竖屏柱状图 1x 也看不出锯齿，像素量却是 1.5x 的 44%
+    var dprCap = isFullScreen ? (npLite ? 1 : 1.5) : (npLite ? 1 : 2);
     dpr = Math.min(dpr, dprCap);
     var w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
