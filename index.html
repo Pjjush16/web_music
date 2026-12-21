@@ -655,9 +655,13 @@
 ──────────────────────────────────────────────
 {
   "tracks": [
-    { "id": "唯一标识", "title": "曲目标题", "artist": "艺术家", "category": "分类", "src": "audio/001.mp3", "cover": "audio/001.jpg", "lyrics": "audio/001.lrc" }
+    { "id": "唯一标识", "title": "曲目标题", "artist": "艺术家", "category": "分类", "src": "audio/001.webm", "alt": "audio/001.m4a", "cover": "audio/001.jpg", "lyrics": "audio/001.lrc" }
   ]
-}`;
+}
+
+alt 是兼容格式（AAC/M4A）：src 用 WebM/Opus 体积最小，alt 给 iOS 17.4 之前、IE 等
+不能解 WebM 的环境用。默认播 alt，因为 MP4 的样本表能精确映射字节↔时间；
+地址加 ?fmt=webm 可强制走 WebM。`;
 
   var coverStage = document.getElementById('cover-stage');
   var coverTrack = document.getElementById('cover-track');
@@ -1495,6 +1499,7 @@
         duration: Number(s.duration) || 0,
         genres: Array.isArray(s.genres) ? s.genres : [],
         src: resolveAsset(s.src, baseUrl), cover: resolveAsset(s.cover, baseUrl),
+        alt: s.alt ? resolveAsset(s.alt, baseUrl) : '',   // 兼容格式（AAC/M4A）
         lyrics: looksLikeLRC(s.lyrics) ? s.lyrics : resolveAsset(s.lyrics, baseUrl)
       }));
   }
@@ -2238,9 +2243,31 @@
   // ============ 音频源：Range 能力探测 + 本地缓存兜底 ============
   // 静态 MP3 的 Range 请求本身由 <audio> 发，代码里看不到；这里显式探测服务端是否真的支持
   // 断点传输，不支持（被 CDN/代理吃掉 Range）时改成本地 Blob 播放，保证进度条可跳。
+  // 格式选择：Opus/WebM 体积最小，但 iOS 17.4 之前、IE11、老 Android 都不支持；
+  // 这些环境自动走 AAC/M4A（AAC-LC 是唯一全历史通吃的音频格式）
+  var FORCE_FMT = (function () {
+    var m = /[?&]fmt=(webm|m4a)/i.exec(location.search);
+    return m ? m[1].toLowerCase() : '';
+  })();
+  var CAN_OPUS = (function () {
+    try {
+      var a = document.createElement('audio');
+      return !!a.canPlayType('audio/webm; codecs="opus"') || !!a.canPlayType('audio/webm');
+    } catch (e) { return false; }
+  })();
+
   var AUDIO_CACHE = 'music-audio-v1';
   var BLOCK_BYTES = 131072;   // 128KB 一块：2~3MB 的歌切成 16~24 块，进度按块推进，跨会话可续
-  function pickSrc(t){ return t ? t.src : ''; }
+  function pickSrc(t){
+    if (!t) return '';
+    if (FORCE_FMT === 'webm') {
+      // 明确要求 WebM 但设备其实播不了：退回 AAC，别让用户听个静音
+      if (!CAN_OPUS && t.alt) { console.warn('该浏览器不支持 WebM/Opus，已退回 AAC'); return t.alt; }
+      return t.src;
+    }
+    // 默认 AAC/M4A：全浏览器可播，且样本表能精确映射字节↔时间（进度条位置不再是估算）
+    return t.alt || t.src;
+  }
 
   var localBlobUrls = {};
   var localJobs = {};
