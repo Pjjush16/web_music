@@ -244,6 +244,14 @@
     display: flex; align-items: center; gap: 12px;
     font-size: 0.75rem; color: var(--text-3); font-variant-numeric: tabular-nums; padding: 0 4px;
   }
+  /* 时间用等宽数字并固定占位：0:09 -> 1:23 时长变化时，进度条左端不会被推着走 */
+  #cur-time, #dur-time, #np-cur, #np-dur {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+    min-width: 4.6ch; white-space: nowrap;
+  }
+  #cur-time, #np-cur { text-align: right; }
+  #dur-time, #np-dur { text-align: left; }
   
   /* ==================== 进度条优化（带缓冲条 + 大热区） ==================== */
   .pb-bar { 
@@ -316,7 +324,7 @@
     border: 1px solid rgba(255,255,255,.12);
   }
   .np-cat[hidden] { display: none; }
-  .np-progress-row{display:flex;align-items:center;gap:12px;width:100%;max-width:320px;font-size:.75rem;color:rgba(255,255,255,.4);margin-bottom:16px;}
+  .np-progress-row{display:flex;align-items:center;gap:12px;width:100%;max-width:320px;font-size:.75rem;color:rgba(255,255,255,.4);margin-bottom:16px;font-variant-numeric:tabular-nums;padding:0 2px;}
   
   /* 全屏进度条热区与缓冲 */
   .np-bar{flex:1;height:4px;border-radius:999px;background:rgba(255,255,255,.15);position:relative;cursor:pointer;touch-action:none;}
@@ -561,7 +569,7 @@
       </div>
     </div>
     <div class="pb-controls">
-      <button class="pb-btn" id="btn-shuffle" aria-label="随机一首" title="随机一首 (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M17 3h4v4h-2V6.41l-4.29 4.3-1.42-1.42L17.59 5H17V3zM3 5h4.17l3.42 3.41-1.42 1.42L6.17 7H3V5zm13.41 10.59 1.42 1.42L20 14.59V17h2v-4h-4v2h-1.59zM3 17h3.17l3.42-3.41 1.42 1.42L6.17 19H3v-2z"/></svg></button>
+      <button class="pb-btn" id="btn-shuffle" aria-label="随机一首" title="随机一首 (S)"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.6h3.2c1.2 0 2.3.6 3 1.6l5.5 7.8c.7 1 1.8 1.6 3 1.6H20"/><path d="M17.3 14.2 20 17l-2.7 2.8"/><path d="M3 18.4h3.2c1.2 0 2.3-.6 3-1.6l1.5-2.1"/><path d="M17.3 4.2 20 7l-2.7 2.8"/><path d="M12.3 9.5l1.6-2.3c.7-1 1.8-1.6 3-1.6H20"/></svg></button>
       <button class="pb-btn" id="btn-prev" aria-label="上一首"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 6h2v12H6zM20 6v12l-9-6z"/></svg></button>
       <button class="pb-btn pb-play" id="btn-play" aria-label="播放"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
       <button class="pb-btn" id="btn-next" aria-label="下一首"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M16 6h2v12h-2zM4 6l9 6-9 6z"/></svg></button>
