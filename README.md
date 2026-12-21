@@ -42,7 +42,7 @@
 ## 曲库是怎么来的
 
 ```
-audio/                  放音频，文件名建议「歌手 - 歌名.webm」
+audio/                  放音频，文件名建议「歌手 - 歌名.m4a」（AAC 96k）
    │  git push
    ▼
 GitHub Actions          .github/workflows/scrape.yml 监听 audio/** 与 scripts/**
@@ -75,11 +75,11 @@ GitHub Pages            播放器读取 manifest.json
 
 ### build_manifest.py：生成清单
 
-扫描 `audio/`，用 mutagen 读标签；`.webm`/`.opus` 里 mutagen 读不到的东西（时长、部分标签）用 `ffprobe` 兜底。
+扫描 `audio/`，用 mutagen 读标签；`.m4a`/`.webm` 里 mutagen 读不到的东西（时长、部分标签）用 `ffprobe` 兜底。
 
 顺带处理两件容易出错的事：
 
-- 文件名形如 `歌手 - 歌名.webm` 时，标签缺失就从这个格式反推
+- 文件名形如 `歌手 - 歌名.m4a` 时，标签缺失就从这个格式反推
 - 所有路径都做 URL 编码——中文和空格文件名直接写进 JSON 会取不到
 
 分类按这个优先级决定：
@@ -122,7 +122,7 @@ python3 -m http.server 8899
 ## 加歌
 
 ```bash
-cp "某首歌.webm" "audio/歌手 - 歌名.webm"
+cp "某首歌.m4a" "audio/歌手 - 歌名.m4a"
 git add audio && git commit -m "add: 某首歌" && git push
 ```
 
@@ -153,7 +153,7 @@ python scripts/build_manifest.py
       "genres": ["mandopop"],
       "desc": "",
       "duration": 292,
-      "src": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.webm",
+      "src": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.m4a",
       "cover": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.jpg",
       "lyrics": "audio/%E6%B0%B4%E6%89%8B%20-%20%E9%83%91%E6%99%BA%E5%8C%96.lrc"
     }
@@ -187,7 +187,7 @@ python scripts/build_manifest.py
 - **`filter` 层上加 `will-change` 会更慢**。不加时浏览器会缓存模糊结果，标了 `will-change: filter` 或 `translateZ(0)` 反而被当成「随时会变」，每帧重算——实测 50 fps → 17 fps。
 - **全屏频谱的 dpr 上限设成 1.5**。它只有 130px 高，2 倍 dpr 纯粹在烧填充像素。
 - **歌词容器的 `transform` 会改变 `offsetTop` 基准**。加了合成层之后容器成了子元素的 `offsetParent`，`offsetTop` 不再包含顶部 `30vh` 留白，按它算的滚动目标每句都会少滚一段。现在统一用 `getBoundingClientRect` 换算成内容坐标。
-- **音频全是 `.webm`(Opus)，Safari 基本放不了**。iOS 18.4 起才补上 Ogg 容器里的 Opus，WebM 容器至今支持不完整。Safari 用户点播放大概率没反应。自建的话建议用 `.m4a`(AAC)，并在清单里按 `canPlayType` 选源。
+- **音频统一 `.m4a`(AAC-LC)，WebM 已退役**。WebM/Opus 体积小约 20%，但 iOS 17.4 之前完全不能播（旧版只在 WebRTC 里支持 VP8），而且这类文件默认不带 Cues 索引，浏览器无法把字节偏移映射到时间、拖动只能二分估算。`.m4a` 用 `-movflags +faststart` 把 moov 放到文件头，全平台可播，样本表能精确映射字节↔时间。转码命令：`ffmpeg -i in.webm -vn -c:a aac -b:a 96k -ac 2 -movflags +faststart out.m4a`。
 
 ## 许可
 
