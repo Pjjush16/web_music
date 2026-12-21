@@ -1732,7 +1732,9 @@
   }
 
   function probeDevice() {
-    var w = 1266, h = 195, n = 20;
+    // 取"下四分位"每帧耗时而不是平均值：探针跑在真实页面上，音频解码/字体加载都会插进来，
+    // 平均值会被噪声抬高，把好设备误判成低档。四分位接近这台机器的真实下限。
+    var w = 1266, h = 195, n = 24;
     var c = document.createElement('canvas');
     c.width = w; c.height = h;
     var x = c.getContext('2d', { willReadFrequently: true }); // 探针要回读，标记后避免每次同步读回都重建后备缓冲
@@ -1750,24 +1752,45 @@
       }
       x.getImageData(0, 0, 1, 1);
     }
-    frame(); frame();
-    var t0 = performance.now();
-    for (var k = 0; k < n; k++) frame();
-    return (performance.now() - t0) / n;
+    frame(); frame();  // 预热：渐变与后备缓冲首次分配不计入
+    var times = [];
+    for (var k = 0; k < n; k++) {
+      var t0 = performance.now();
+      frame();
+      times.push(performance.now() - t0);
+    }
+    times.sort(function (a, b) { return a - b; });
+    return times[Math.floor(times.length * 0.25)];
   }
 
   function tierForCost(cost) {
-    // 阈值来自实测：本机 1x=0.39ms / 2x=0.74 / 4x=1.52 / 6x=2.19 / 10x=3.81
-    if (cost <= 0.9) return 'high';
-    if (cost <= 2.4) return 'mid';
+    // 阈值按"下四分位每帧耗时"标定，见 README 的实测表
+    if (cost <= 0.8) return 'high';
+    if (cost <= 2.2) return 'mid';
+    // 多核设备（8 核以上）即使单帧偏慢也给中档：这类机器多半是 GPU 被软件合成绕过，
+    // 不是真的弱，直接压成低档会让画面白白变糙
+    if ((navigator.hardwareConcurrency || 0) >= 8 && cost <= 4.5) return 'mid';
     return 'low';
   }
 
   function rateDevice() {
     if (PERF.source === 'url' || PERF.source === 'cache') { applyPerfTier(PERF.tier, PERF.cost); return; }
+    if (document.hidden) { setTimeout(rateDevice, 1200); return; }  // 后台标签页会被节流，测不准
     var cost = null;
     try { cost = probeDevice(); } catch (e) {}
-    applyPerfTier(cost == null ? 'mid' : tierForCost(cost), cost);
+    if (cost == null) { applyPerfTier('mid', null); return; }
+    // 首次结果差就隔一会儿再测一次取更快的那次：只信"这台机器能跑多快"，不信"当时有多忙"
+    if (cost > 1.6) {
+      setTimeout(function () {
+        if (document.hidden) { applyPerfTier(tierForCost(cost), cost); return; }
+        var second = null;
+        try { second = probeDevice(); } catch (e) {}
+        if (second != null && second < cost) cost = second;
+        applyPerfTier(tierForCost(cost), cost);
+      }, 600);
+      return;
+    }
+    applyPerfTier(tierForCost(cost), cost);
   }
 
   applyPerfTier(PERF.tier, PERF.cost);
