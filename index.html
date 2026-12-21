@@ -268,7 +268,7 @@
   .now-playing[hidden]{display:none}
   /* 用封面自身模糊（静态，一次光栅化）替代 backdrop-filter（每帧重算整屏，是主要帧率瓶颈）。
      取色渐变 --np-tint 由 JS 按封面主色生成，叠在模糊封面之上，视觉与原方案一致且始终不透明。 */
-  .np-backdrop{position:absolute;inset:-18%;background-color:var(--bg);background-image:var(--np-tint,linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.85))),var(--np-bg,none);background-size:100% 100%,cover;background-position:center,center;background-repeat:no-repeat,no-repeat;filter:blur(68px) saturate(175%) brightness(.62);animation:npFade .3s ease both;}
+  .np-backdrop{transition:filter .45s ease;position:absolute;inset:-18%;background-color:var(--bg);background-image:var(--np-tint,linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.85))),var(--np-bg,none);background-size:100% 100%,cover;background-position:center,center;background-repeat:no-repeat,no-repeat;filter:blur(68px) saturate(175%) brightness(.62);animation:npFade .3s ease both;}
   @keyframes npFade{from{opacity:0}to{opacity:1}}
 
   .np-icon-btn{position:absolute;top:22px;z-index:5;width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.1);color:rgba(255,255,255,.7);display:grid;place-items:center;transition:all .2s;backdrop-filter:blur(10px);}
@@ -1629,12 +1629,13 @@
     var pct = null;
 
     if (cached != null) {
-      // 浅色段 = 真正下载进 Cache API 的比例；没下完绝不画到底
+      // 浅色段 = 真正写进 Cache API 的比例（0.98 封顶表示还在写），写成功才是 100%
       pct = Math.max(0, Math.min(1, cached)) * 100;
-    } else if (!window.caches || (src && cacheFailed[src])) {
-      // 没有 Cache API 或缓存失败的环境，才退回浏览器原生缓冲
+    } else if (!window.caches) {
+      // 浏览器压根没有 Cache API（或非安全上下文）时，才退回原生 buffered
       pct = nativeBufferedPct();
     }
+    // 有 Cache API 但这条没缓存成功：画 0，不拿"浏览器缓冲了多少"冒充"已缓存"
     if (pct == null) pct = 0;
 
     seekBuffer.style.width = pct + '%';
@@ -1700,6 +1701,7 @@
   // 2 = 满画质，1 = 降一档，0 = 最简。启动先给满档，实测掉帧就往下走，
   // 长期平稳再往回走。判断依据只有实测帧时，不跑基准、不看硬件参数、不缓存任何结论。
   var quality = 2;
+  var barWAnim = { np: 8, bar: 6 };   // 主线程回退路径的柱宽缓动状态
   var specWorker = null, specPending = false;
   (function initQuality(){
     var m = /(?:\?|&)q=(0|1|2)/.exec(location.search);
@@ -1723,13 +1725,13 @@
   var SPECTRUM_WORKER_SRC = [
     'var npCv=null,barCv=null,npCtx=null,barCtx=null,npS={w:0,h:0},barS={w:0,h:0},dpr=1;',
     'var vis=new Float32Array(64),target=new Float32Array(64);',
-    'var playing=false,active="bar",q=2;',
+    'var playing=false,active="bar",qT=2,q=2,animating=false,reported=2;',
     'var base=[45,90,74],light=[127,191,168];',
     'var raf=0,last=0,grad=null,gradKey="";',
     // 像素倍率：高档允许 2x（更锐），低档 1x（省一半以上填充），掉帧兜底再压到 1x
-    'function capFor(full){ if(q>=2) return 2; if(q===1) return full?1.5:2; return full?1:1.5; }',
+    'function capFor(full){ var c; if(q>=2) c=2; else if(q>=1) c=full?(1.5+(q-1)*0.5):2; else c=full?(1+q*0.5):(1.5+q*0.5); return Math.round(c*4)/4; }',
     // 柱宽：高档更密（7px），低档更疏（11px，柱子少一半）
-    'function barW(full){ if(!full) return 6; return q>=2?7:(q===0?11:8); }',
+    'function barW(full){ if(!full) return 6; var w = q>=1 ? (7+(2-q)) : (8+(1-q)*3); return Math.round(w*4)/4; }',
     'function fit(cv,ctx,s,full){ var c=capFor(full),d=Math.min(dpr,c); var w=Math.round(s.w*d),h=Math.round(s.h*d); if(!w||!h) return false; if(cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; gradKey=""; } ctx.setTransform(d,0,0,d,0,0); return true; }',
     'function draw(cv,ctx,s,full){ if(!cv||!ctx||!fit(cv,ctx,s,full)) return; var w=s.w,h=s.h; ctx.clearRect(0,0,w,h);',
     ' var bw=barW(full), bars=Math.floor(w/bw); if(bars<=0) return; var step=w/bars, gap=Math.max(1,step*0.25);',
@@ -1738,16 +1740,19 @@
     ' ctx.fillStyle=grad;',
     ' for(var i=0;i<bars;i++){ var v=Math.pow(vis[i%64]/255,1.25); var bh=v>0.01?Math.min(h,Math.max(2,v*h)):0; if(bh>0) ctx.fillRect(i*step+gap*0.5,h-bh,step-gap,bh); } }',
     'function tick(t){ raf=requestAnimationFrame(tick); var dt=last?Math.min(t-last,50):16.7; last=t;',
+    // 档位切换做约 300ms 的缓动：柱宽、像素倍率都插值过去，避免柱数突然跳变
+    ' if(Math.abs(qT-q)>0.02){ q += (qT-q)*Math.min(1,dt/90); if(Math.abs(qT-q)<=0.02) q=qT; animating=true; } else { q=qT; animating=false; }',
+    ' if(Math.abs(q-reported)>0.02){ reported=q; postMessage({t:"q",v:q}); }',
     ' var ease=1-Math.pow(1-(playing?0.35:0.08),dt/16.66), zero=true;',
     ' for(var i=0;i<64;i++){ vis[i]+=(target[i]-vis[i])*ease; if(vis[i]>1) zero=false; else vis[i]=0; }',
     ' if(active==="np") draw(npCv,npCtx,npS,true); else draw(barCv,barCtx,barS,false);',
-    ' if(!playing&&zero){ cancelAnimationFrame(raf); raf=0; last=0; } }',
+    ' if(!playing&&zero&&!animating){ cancelAnimationFrame(raf); raf=0; last=0; } }',
     'function ensure(){ if(!raf){ last=0; raf=requestAnimationFrame(tick); } }',
     'onmessage=function(e){ var m=e.data||{};',
     ' if(m.t==="ping"){ postMessage({t:"pong"}); return; }',
-    ' if(m.t==="init"){ npCv=m.np; barCv=m.bar; npCtx=npCv.getContext("2d"); barCtx=barCv.getContext("2d"); npS.w=m.npSize[0]; npS.h=m.npSize[1]; barS.w=m.barSize[0]; barS.h=m.barSize[1]; dpr=m.dpr||1; q=(m.q!=null?m.q:2); if(m.colors){ base=m.colors.base||base; light=m.colors.light||light; } gradKey=""; postMessage({t:"ready"}); ensure(); return; }',
+    ' if(m.t==="init"){ npCv=m.np; barCv=m.bar; npCtx=npCv.getContext("2d"); barCtx=barCv.getContext("2d"); npS.w=m.npSize[0]; npS.h=m.npSize[1]; barS.w=m.barSize[0]; barS.h=m.barSize[1]; dpr=m.dpr||1; qT=(m.q!=null?m.q:2); q=qT; if(m.colors){ base=m.colors.base||base; light=m.colors.light||light; } gradKey=""; postMessage({t:"ready"}); ensure(); return; }',
     ' if(m.t==="size"){ npS.w=m.npSize[0]; npS.h=m.npSize[1]; barS.w=m.barSize[0]; barS.h=m.barSize[1]; dpr=m.dpr||1; gradKey=""; ensure(); return; }',
-    ' if(m.t==="state"){ if(m.q!=null) q=m.q; gradKey=""; ensure(); return; }',
+    ' if(m.t==="state"){ if(m.q!=null) qT=m.q; ensure(); return; }',
     ' if(m.t==="colors"){ if(m.base) base=m.base; if(m.light) light=m.light; gradKey=""; ensure(); return; }',
     ' if(m.t==="active"){ active=(m.which==="np")?"np":"bar"; return; }',
     ' if(m.t==="frame"){ if(m.bands&&m.bands.length>=64){ for(var i=0;i<64;i++) target[i]=m.bands[i]; } playing=!!m.playing; ensure(); return; }',
@@ -1789,6 +1794,7 @@
     }, 800);
     w.onmessage = function (ev) {
       var m = ev.data || {};
+      if (m.t === 'q') { window.__ynSpecQ = m.v; return; }   // 缓动中间值，调试用
       if (m.t !== 'pong' || settled) return;
       settled = true; clearTimeout(timer); specPending = false;
       try {
@@ -1832,6 +1838,8 @@
     perfHud.id = 'perf-hud';
     perfHud.style.display = 'block';
     document.body.appendChild(perfHud);
+    // 调试钩子：控制台里 __ynQuality(0|1|2) 就能现场看过渡效果
+    window.__ynQuality = function (q) { setQuality(q); };
   }
 
   // 掉帧判定：滚动 60 帧窗口里"迟到帧占比"。标称帧间隔取窗口中位数，
@@ -1949,7 +1957,13 @@
     var usable = data.length;
     
     var targetBarW = !isFullScreen ? 6 : (quality >= 2 ? 7 : (quality === 0 ? 11 : 8));
-    var bars = Math.floor(w / targetBarW);
+    // 回退路径没有 Worker 的帧循环可挂，就地按每帧 16% 逼近，观感一致
+    var animKey = isFullScreen ? 'np' : 'bar';
+    var bwNow = barWAnim[animKey];
+    bwNow += (targetBarW - bwNow) * 0.16;
+    if (Math.abs(targetBarW - bwNow) < 0.05) bwNow = targetBarW;
+    barWAnim[animKey] = bwNow;
+    var bars = Math.floor(w / bwNow);
     if (bars <= 0) return;
     
     var actualBarW = w / bars;
@@ -2215,6 +2229,7 @@
   // 自己统计的“真正缓存进度”：0~1，浅色段只信这个，不信浏览器嘴里的 buffered
   var cacheProgress = {};
   var cacheFailed = {};
+  var cacheVerified = {};   // 只有真的写进 Cache API 并校验通过才为 true，浅色段 100% 的唯一依据
   var cacheProgressPaintAt = 0;
   var rangeCache = {};
   var bufferingTrackId = null;
@@ -2238,7 +2253,9 @@
         chunks.push(step.value);
         got += step.value.length;
         if (total && src) {
-          cacheProgress[src] = Math.min(0.999, got / total);
+          // 封顶 0.98：浅色段的 100% 只能由 caches.put 真正成功来给，
+          // 否则下载完但写缓存失败时，进度条会谎报"已缓存"
+          cacheProgress[src] = Math.min(0.98, got / total);
           var now = performance.now();
           if (now - cacheProgressPaintAt > 120) {
             cacheProgressPaintAt = now;
@@ -2258,7 +2275,7 @@
       ? caches.open(AUDIO_CACHE).then(function(c){ return c.match(src); }).catch(function(){ return null; })
       : Promise.resolve(null);
     var p = hitPromise.then(function(hit){
-      if (hit) { cacheProgress[src] = 1; updateBuffered(); return hit.blob(); }
+      if (hit) { cacheProgress[src] = 1; cacheVerified[src] = true; updateBuffered(); return hit.blob(); }
       var total = 0;
       cacheProgress[src] = 0;
       updateBuffered();
@@ -2269,25 +2286,40 @@
         if (total) rangeCache[src] = Promise.resolve(true);
         return readAll(res, total, src);
       }).then(function(blob){
-        if (window.caches) {
-          caches.open(AUDIO_CACHE).then(function(c){
-            return c.put(src, new Response(blob, { headers: {
-              'Content-Type': blob.type || 'audio/mpeg',
-              'Content-Length': String(blob.size)
-            }}));
-          }).catch(function(){});
-        }
-        return blob;
+        if (!window.caches) return blob;   // 没有 Cache API：不谎报"已缓存"，浅色段交给原生 buffered
+        return caches.open(AUDIO_CACHE).then(function(c){
+          return c.put(src, new Response(blob, { headers: {
+            'Content-Type': blob.type || 'audio/mpeg',
+            'Content-Length': String(blob.size)
+          }}));
+        }).then(function(){
+          // put 成功才算缓存住了（blob 只活在内存里，刷新就没了）
+          return caches.open(AUDIO_CACHE).then(function(c){ return c.match(src); }).then(function(got){
+            if (!got) throw new Error('put 后读不回来');
+            cacheVerified[src] = true;
+            cacheProgress[src] = 1;
+            updateBuffered();
+          });
+        }).catch(function(err){
+          // 配额不足 / 隐私模式 / 存储被拒：这里必须说实话，浅色段回到 0
+          cacheFailed[src] = true;
+          delete cacheProgress[src];
+          updateBuffered();
+          console.warn('音频缓存写入失败，不再显示为已缓存：', err && err.name, err && err.message);
+        }).then(function(){ return blob; });
       });
     }).then(function(blob){
-      cacheProgress[src] = 1;
       var u = URL.createObjectURL(blob);
       localBlobUrls[src] = u;
       updateBuffered();
       return u;
     });
     localJobs[src] = p;
-    p.catch(function(){ delete localJobs[src]; });
+    p.catch(function(){
+      delete localJobs[src];
+      delete cacheProgress[src];   // 下载中断没有断点续传，半截进度不能留在条上
+      updateBuffered();
+    });
     return p;
   }
 
