@@ -39,6 +39,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests mutagen pyacoustid pillow
 
+      - name: Normalize audio to m4a
+        run: python scripts/normalize_audio.py
+
       - name: Scrape
         env:
           ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}

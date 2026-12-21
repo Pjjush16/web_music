@@ -145,7 +145,16 @@ def make_id(rel_path):
     return hashlib.md5(rel_path.encode("utf-8")).hexdigest()[:12]
 
 
+# 同一首歌存在多种格式时只收一份，按这个顺序取（站点只播 m4a）
+FORMAT_PRIORITY = [".m4a", ".mp3", ".flac", ".opus", ".ogg", ".aac", ".wav", ".wma", ".webm"]
+
+
 def iter_audio_files(root):
+    """按「同名同目录只算一首」去重，优先 m4a。
+
+    之前是每个文件都收一首，同名的 .webm 和 .m4a 会变成两首重复曲目。
+    """
+    groups = {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for name in filenames:
@@ -153,7 +162,13 @@ def iter_audio_files(root):
                 continue
             p = Path(dirpath) / name
             if p.suffix.lower() in AUDIO_EXTS:
-                yield p
+                groups.setdefault((dirpath, p.stem), []).append(p)
+    for (dirpath, stem), paths in sorted(groups.items()):
+        if len(paths) > 1:
+            paths.sort(key=lambda q: FORMAT_PRIORITY.index(q.suffix.lower())
+                       if q.suffix.lower() in FORMAT_PRIORITY else 99)
+            print(f"注意：{stem} 有 {len(paths)} 种格式，只收录 {paths[0].name}", flush=True)
+        yield paths[0]
 
 
 def find_sidecar(path, exts):

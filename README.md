@@ -43,6 +43,8 @@
 
 ```
 audio/                  放音频，文件名建议「歌手 - 歌名.m4a」（AAC 96k）
+                        丢进别的格式也行：CI 会先跑 scripts/normalize_audio.py
+                        （ffmpeg 转 AAC 96k + faststart），同名多格式只留 m4a
    │  git push
    ▼
 GitHub Actions          .github/workflows/scrape.yml 监听 audio/** 与 scripts/**
