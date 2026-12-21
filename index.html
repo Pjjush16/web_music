@@ -1638,18 +1638,21 @@
   function updateBuffered() {
     var t = getTrack(currentId);
     var src = t ? pickSrc(t) : '';
-    var cached = src ? cacheProgress[src] : null;
-    var pct = null;
+    var pct = 0;
 
-    if (cached != null) {
-      // 浅色段 = 真正写进 Cache API 的比例（0.98 封顶表示还在写），写成功才是 100%
-      pct = Math.max(0, Math.min(1, cached)) * 100;
-    } else if (!window.caches) {
-      // 浏览器压根没有 Cache API（或非安全上下文）时，才退回原生 buffered
-      pct = nativeBufferedPct();
+    if (!window.caches) {
+      // 浏览器没有 Cache API（老 Safari / 非安全上下文）：只有这时才退回原生 buffered
+      pct = nativeBufferedPct() || 0;
+    } else if (src) {
+      var base = absUrl(src);
+      if (cacheProgress[base] == null) {
+        // 首次问：读盘上的 meta（跨会话的块），读到后再重画一次
+        loadInventory(base).then(function () { updateBuffered(); });
+        pct = 0;
+      } else {
+        pct = Math.max(0, Math.min(1, cacheProgress[base])) * 100;
+      }
     }
-    // 有 Cache API 但这条没缓存成功：画 0，不拿"浏览器缓冲了多少"冒充"已缓存"
-    if (pct == null) pct = 0;
 
     seekBuffer.style.width = pct + '%';
     npBuffer.style.width = pct + '%';
@@ -2188,7 +2191,7 @@
     var t = getTrack(currentId);
     if (!t) return;
     var curSrc = pickSrc(t);
-    if (localBlobUrls[curSrc]) return;
+    if (localBlobUrls[absUrl(curSrc)]) return;
     if (audio.seekable && audio.seekable.length === 0 && isFinite(audio.duration)) {
       probeRange(curSrc).then(function(ranged){
         if (!ranged && currentId === t.id && audio.seekable.length === 0) {
@@ -2236,16 +2239,133 @@
   // 静态 MP3 的 Range 请求本身由 <audio> 发，代码里看不到；这里显式探测服务端是否真的支持
   // 断点传输，不支持（被 CDN/代理吃掉 Range）时改成本地 Blob 播放，保证进度条可跳。
   var AUDIO_CACHE = 'music-audio-v1';
+  var BLOCK_BYTES = 131072;   // 128KB 一块：2~3MB 的歌切成 16~24 块，进度按块推进，跨会话可续
   function pickSrc(t){ return t ? t.src : ''; }
+
   var localBlobUrls = {};
   var localJobs = {};
-  // 自己统计的“真正缓存进度”：0~1，浅色段只信这个，不信浏览器嘴里的 buffered
-  var cacheProgress = {};
-  var cacheFailed = {};
-  var cacheVerified = {};   // 只有真的写进 Cache API 并校验通过才为 true，浅色段 100% 的唯一依据
+  var cacheMeta = {};        // base -> { total, blocks:[[s,e]...], type }
+  var cacheProgress = {};    // base -> 0~1：只由"已经真的进库的字节"算出来
+  var cacheFull = {};        // base -> true 表示整首块齐了
+  var cacheFailed = {};      // 配额类硬失败，避免死循环重试
+  var metaLoading = {};
   var cacheProgressPaintAt = 0;
   var rangeCache = {};
   var bufferingTrackId = null;
+
+  function absUrl(src){
+    try { return new URL(src, location.href).href; } catch (e) { return src; }
+  }
+  function keyOf(base, tag){ return base + (base.indexOf('?') > -1 ? '&' : '?') + tag; }
+  function blkKey(base, s, e){ return keyOf(base, 'ynblk=' + s + '-' + e); }
+  function metaKeyOf(base){ return keyOf(base, 'ynmeta=1'); }
+
+  function bytesOfMeta(m){
+    if (!m || !m.total || !m.blocks) return 0;
+    var got = 0;
+    for (var i = 0; i < m.blocks.length; i++) got += (m.blocks[i][1] - m.blocks[i][0] + 1);
+    return Math.min(got, m.total);
+  }
+
+  function setProgressFromMeta(base, m){
+    if (!m || !m.total) { cacheProgress[base] = 0; return; }
+    cacheMeta[base] = m;
+    cacheProgress[base] = Math.min(1, bytesOfMeta(m) / m.total);
+  }
+
+  function openAudioCache(){
+    if (!window.caches) return Promise.reject(new Error('no Cache API'));
+    return caches.open(AUDIO_CACHE);
+  }
+
+  // 从块 key 里解析出字节区间：块的 key 本身就带范围，缓存里还在=这段真的在盘上
+  function parseBlkKey(keyUrl, base){
+    var pre = keyOf(base, 'ynblk=');
+    if (keyUrl.indexOf(pre) !== 0) return null;
+    var pair = keyUrl.slice(pre.length).split('-');
+    var s0 = Number(pair[0]), e0 = Number(pair[1]);
+    if (!isFinite(s0) || !isFinite(e0) || e0 < s0) return null;
+    return [s0, e0];
+  }
+
+  // 清点"盘上真实存量"：以缓存条目为准，meta 只提供总长和类型。
+  // 浏览器可能在配额压力下静默淘汰条目，只信 meta 会再次谎报进度。
+  function loadInventory(base){
+    if (cacheMeta[base] && cacheMeta[base].scanned) return Promise.resolve(cacheMeta[base]);
+    if (metaLoading[base]) return metaLoading[base];
+    if (!window.caches) { cacheProgress[base] = 0; return Promise.resolve(null); }
+    metaLoading[base] = openAudioCache().then(function (c) {
+      var metaP = c.match(metaKeyOf(base)).then(function (r) {
+        return r ? r.json().catch(function () { return null; }) : null;
+      });
+      var keysP = c.keys();
+      return Promise.all([metaP, keysP]).then(function (res) {
+        var m = res[0] || { total: 0, type: 'audio/webm', blocks: [] };
+        var blocks = [];
+        res[1].forEach(function (req) {
+          var seg = parseBlkKey(req.url, base);
+          if (seg) blocks.push(seg);
+        });
+        blocks.sort(function (a, b) { return a[0] - b[0]; });
+        // 音频文件被替换过：超出总长的旧块是脏数据，必须先清掉，否则进度和拼装都会错
+        if (m.total) {
+          var stale = blocks.filter(function (b) { return b[1] >= m.total; });
+          if (stale.length) {
+            blocks = blocks.filter(function (b) { return b[1] < m.total; });
+            stale.forEach(function (b) { c.delete(blkKey(base, b[0], b[1])).catch(function () {}); });
+          }
+        }
+        if (!blocks.length && !m.total) {
+          // 老版本"整首一个 Response"的条目：认成整首已缓存
+          return c.match(base).then(function (old) {
+            if (!old) return null;
+            return old.blob().then(function (b) {
+              return { total: b.size, blocks: [[0, b.size - 1]], type: b.type || 'audio/webm', legacy: true, scanned: true };
+            });
+          });
+        }
+        m.blocks = blocks;   // 覆盖可能过期的记录
+        m.scanned = true;
+        return m;
+      });
+    }).catch(function () { return null; }).then(function (m) {
+      delete metaLoading[base];
+      if (!m) { cacheProgress[base] = 0; return null; }
+      setProgressFromMeta(base, m);
+      cacheFull[base] = !!m.total && bytesOfMeta(m) >= m.total;
+      return m;
+    });
+    return metaLoading[base];
+  }
+
+  function saveMeta(c, base, m){
+    return c.put(metaKeyOf(base), new Response(JSON.stringify({
+      total: m.total, type: m.type, blocks: m.blocks
+    }), { headers: { 'Content-Type': 'application/json' } }));
+  }
+
+  function paintProgress(){
+    var now = performance.now();
+    if (now - cacheProgressPaintAt < 80) return;
+    cacheProgressPaintAt = now;
+    updateBuffered();
+  }
+
+  // 一个块：Range 取到内存 -> 单独入库 -> 写进 meta。三件都成了才算这块真的缓存了
+  function fetchBlock(c, base, s, e, type){
+    return fetch(base, { headers: { Range: 'bytes=' + s + '-' + e }, cache: 'no-store' })
+      .then(function (res) {
+        if (res.status !== 206) throw new Error('Range 不可用：' + res.status);
+        return res.blob();
+      })
+      .then(function (b) {
+        var want = e - s + 1;
+        if (b.size !== want) throw new Error('块长度不符：' + b.size + '/' + want);
+        return c.put(blkKey(base, s, e), new Response(b, {
+          headers: { 'Content-Type': type, 'X-Yn-Range': s + '-' + e }
+        })).then(function () { return true; });
+      });
+  }
 
   function probeRange(url){
     if (rangeCache[url]) return rangeCache[url];
@@ -2255,91 +2375,125 @@
     return rangeCache[url];
   }
 
-  function readAll(res, total, src){
-    if (!res.body || !res.body.getReader) {
-      return res.blob();
-    }
-    var reader = res.body.getReader(), chunks = [], got = 0;
-    return (function pump(){
-      return reader.read().then(function(step){
-        if (step.done) return new Blob(chunks, { type: res.headers.get('content-type') || 'audio/mpeg' });
-        chunks.push(step.value);
-        got += step.value.length;
-        if (total && src) {
-          // 封顶 0.98：浅色段的 100% 只能由 caches.put 真正成功来给，
-          // 否则下载完但写缓存失败时，进度条会谎报"已缓存"
-          cacheProgress[src] = Math.min(0.98, got / total);
-          var now = performance.now();
-          if (now - cacheProgressPaintAt > 120) {
-            cacheProgressPaintAt = now;
-            updateBuffered();
-          }
+  // 保证整首的块都入库；返回 meta。已经齐了就直接返回
+  function ensureBlocks(t){
+    var src = pickSrc(t), base = absUrl(src);
+    if (!src) return Promise.reject(new Error('no src'));
+    if (cacheFull[base]) return Promise.resolve(cacheMeta[base]);
+    if (localJobs[base]) return localJobs[base];
+    if (cacheFailed[base]) return Promise.reject(new Error('cache failed'));
+
+    var job = loadInventory(base).then(function (m) {
+      if (m && m.total) return m;
+      // 还没建立 meta：先探出总长（Range: bytes=0-0 的 206 会带 /total）
+      return fetch(base, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' }).then(function (r) {
+        if (r.status === 200) {
+          // 服务端把 Range 吃掉了（返回 200 全量）：没法分块，只能整首下一次存成单块
+          return r.blob().then(function (b) {
+            var whole = { total: b.size, blocks: [[0, b.size - 1]], type: r.headers.get('content-type') || 'audio/webm' };
+            return openAudioCache().then(function (c) {
+              return c.put(blkKey(base, 0, b.size - 1), new Response(b, { headers: { 'Content-Type': whole.type } }))
+                .then(function () { return saveMeta(c, base, whole); })
+                .then(function () { setProgressFromMeta(base, whole); paintProgress(); return whole; });
+            });
+          });
         }
-        return pump();
+        if (r.status !== 206) throw new Error('Range 探测失败：' + r.status);
+        var cr = r.headers.get('content-range') || '';
+        var total = Number(cr.split('/')[1] || 0);
+        if (!total) throw new Error('拿不到文件总长');
+        var fresh = { total: total, blocks: [], type: r.headers.get('content-type') || 'audio/webm' };
+        setProgressFromMeta(base, fresh);
+        cacheProgress[base] = 0;
+        return openAudioCache().then(function (c) {
+          return saveMeta(c, base, fresh).then(function () { return fresh; });
+        });
       });
-    })();
+    }).then(function (m) {
+      return openAudioCache().then(function (c) {
+        var have = {};
+        for (var i = 0; i < m.blocks.length; i++) have[m.blocks[i][0]] = true;
+        var queue = [];
+        for (var st = 0; st < m.total; st += BLOCK_BYTES) {
+          if (!have[st]) queue.push([st, Math.min(st + BLOCK_BYTES - 1, m.total - 1)]);
+        }
+        if (!queue.length) return m;
+        return queue.reduce(function (p, seg) {
+          return p.then(function () {
+            return fetchBlock(c, base, seg[0], seg[1], m.type).then(function () {
+              m.blocks.push(seg);
+              m.blocks.sort(function (a, b) { return a[0] - b[0]; });
+              setProgressFromMeta(base, m);
+              paintProgress();
+              return saveMeta(c, base, m).then(function () {
+                setProgressFromMeta(base, m);
+                paintProgress();
+              });
+            });
+          });
+        }, Promise.resolve()).then(function () { return m; });
+      });
+    });
+
+    job = job.then(function (m) {
+      cacheFull[base] = bytesOfMeta(m) >= m.total;
+      setProgressFromMeta(base, m);
+      paintProgress();
+      delete localJobs[base];
+      return m;
+    }, function (err) {
+      delete localJobs[base];
+      if (err && (err.name === 'QuotaExceededError' || /quota/i.test(err.message || ''))) {
+        cacheFailed[base] = true;
+        console.warn('存储配额不足，这首停止继续缓存；已入库的块保留：', err.message);
+      } else {
+        console.warn('分块缓存中断，已入库的块保留，下次可续：', err && err.message);
+      }
+      updateBuffered();
+      throw err;
+    });
+
+    localJobs[base] = job;
+    return job;
   }
 
+  // 只有整首都入库了才能拼成 Blob 本地播放；没齐就让网络流继续播，别假装离线可用
   function loadLocalAudio(t){
-    var src = pickSrc(t);
-    if (localBlobUrls[src]) return Promise.resolve(localBlobUrls[src]);
-    if (localJobs[src]) return localJobs[src];
-    var hitPromise = window.caches
-      ? caches.open(AUDIO_CACHE).then(function(c){ return c.match(src); }).catch(function(){ return null; })
-      : Promise.resolve(null);
-    var p = hitPromise.then(function(hit){
-      if (hit) { cacheProgress[src] = 1; cacheVerified[src] = true; updateBuffered(); return hit.blob(); }
-      var total = 0;
-      cacheProgress[src] = 0;
-      updateBuffered();
-      return fetch(src, { headers: { Range: 'bytes=0-' }, cache: 'no-store' }).then(function(res){
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        var cr = res.headers.get('content-range');
-        total = cr ? Number(cr.split('/')[1]) : Number(res.headers.get('content-length') || 0);
-        if (total) rangeCache[src] = Promise.resolve(true);
-        return readAll(res, total, src);
-      }).then(function(blob){
-        if (!window.caches) return blob;   // 没有 Cache API：不谎报"已缓存"，浅色段交给原生 buffered
-        return caches.open(AUDIO_CACHE).then(function(c){
-          return c.put(src, new Response(blob, { headers: {
-            'Content-Type': blob.type || 'audio/mpeg',
-            'Content-Length': String(blob.size)
-          }}));
-        }).then(function(){
-          // put 成功才算缓存住了（blob 只活在内存里，刷新就没了）
-          return caches.open(AUDIO_CACHE).then(function(c){ return c.match(src); }).then(function(got){
-            if (!got) throw new Error('put 后读不回来');
-            cacheVerified[src] = true;
-            cacheProgress[src] = 1;
-            updateBuffered();
+    var src = pickSrc(t), base = absUrl(src);
+    if (localBlobUrls[base]) return Promise.resolve(localBlobUrls[base]);
+    return ensureBlocks(t).then(function (m) {
+      if (m.legacy) {
+        return openAudioCache().then(function (c) { return c.match(base); }).then(function (r) {
+          if (!r) throw new Error('老缓存条目缺失');
+          return r.blob();
+        });
+      }
+      if (bytesOfMeta(m) < m.total) throw new Error('缓存不完整 ' + bytesOfMeta(m) + '/' + m.total);
+      return openAudioCache().then(function (c) {
+        var parts = [], chain = Promise.resolve();
+        m.blocks.forEach(function (seg) {
+          chain = chain.then(function () {
+            return c.match(blkKey(base, seg[0], seg[1])).then(function (r) {
+              if (!r) throw new Error('块丢失：' + seg[0]);
+              return r.blob();
+            }).then(function (b) { parts.push(b); });
           });
-        }).catch(function(err){
-          // 配额不足 / 隐私模式 / 存储被拒：这里必须说实话，浅色段回到 0
-          cacheFailed[src] = true;
-          delete cacheProgress[src];
-          updateBuffered();
-          console.warn('音频缓存写入失败，不再显示为已缓存：', err && err.name, err && err.message);
-        }).then(function(){ return blob; });
+        });
+        return chain.then(function () { return new Blob(parts, { type: m.type }); });
       });
-    }).then(function(blob){
+    }).then(function (blob) {
       var u = URL.createObjectURL(blob);
-      localBlobUrls[src] = u;
-      updateBuffered();
+      localBlobUrls[base] = u;
       return u;
     });
-    localJobs[src] = p;
-    p.catch(function(){
-      delete localJobs[src];
-      delete cacheProgress[src];   // 下载中断没有断点续传，半截进度不能留在条上
-      updateBuffered();
-    });
-    return p;
   }
 
   function prefetchCurrent(t){
-    if (!t || localBlobUrls[t.src] || localJobs[t.src]) return;
+    if (!t) return;
+    var base = absUrl(pickSrc(t));
+    if (cacheFull[base] || localJobs[base]) return;
     if (audio.error) return;
-    loadLocalAudio(t).catch(function(){});
+    ensureBlocks(t).catch(function(){});
   }
 
   function switchToLocalAudio(t, targetTime, keepPlaying){
@@ -2365,7 +2519,7 @@
       audio.addEventListener('loadedmetadata', onMeta);
     }).catch(function(err){
       bufferingTrackId = null;
-      cacheFailed[pickSrc(t)] = true;
+      console.warn('本地缓存音频不可用，继续走网络流');
       console.warn('本地缓存音频失败', err);
       updateBuffered();
       updatePlayerUI(t);
