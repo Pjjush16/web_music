@@ -31,6 +31,17 @@
       "lyrics": "audio/%E8%B5%B7%E9%A3%8E%E4%BA%86%20-%20%E5%91%A8%E6%B7%B1.lrc"
     },
     {
+      "id": "04befe7acad8",
+      "title": "情绪回收站",
+      "artist": "失落花园_",
+      "album": "情绪回收站",
+      "category": "未分类",
+      "genres": [],
+      "desc": "",
+      "duration": 121,
+      "src": "audio/%E6%83%85%E7%BB%AA%E5%9B%9E%E6%94%B6%E7%AB%99%20-%20%E5%A4%B1%E8%90%BD%E8%8A%B1%E5%9B%AD_.m4a"
+    },
+    {
       "id": "12e7ebb59443",
       "title": "Higher",
       "artist": "Tobu",
