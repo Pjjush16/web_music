@@ -51,17 +51,17 @@
   },
   "audio/Nevada - Vicetone.m4a": {
     "acoustid_used": false,
-    "album": "Nevada (slowed + reverb)",
+    "album": "Monstercat - Best of House",
     "artist": "Vicetone",
     "cover": "Nevada - Vicetone.jpg",
     "genres": [
       "dance"
     ],
     "lyrics": "Nevada - Vicetone.lrc",
-    "mb_recording": "7d2a23ec-2593-4bca-b76e-209f89f73b94",
-    "mb_release": "d157ad2c-0208-40aa-ba48-897717b157d3",
+    "mb_recording": "",
+    "mb_release": "",
     "status": "ok",
-    "title": "Nevada (slowed + reverb)"
+    "title": "Nevada"
   },
   "audio/Nevada - Vicetone.webm": {
     "acoustid_used": false,
@@ -136,8 +136,8 @@
       "mandopop"
     ],
     "lyrics": "起风了 - 周深.lrc",
-    "mb_recording": "52727392-1bd1-4d48-a0c0-31ba85c68e40",
-    "mb_release": "c7989998-3f0f-47bd-8038-6729e1c71ce8",
+    "mb_recording": "",
+    "mb_release": "",
     "status": "ok",
     "title": "起风了"
   },
