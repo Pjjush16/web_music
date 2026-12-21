@@ -47,13 +47,10 @@
     display: flex; flex-direction: column; height: 100%; padding-bottom: 110px;
   }
 
-  .site-header {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 16px 24px; z-index: 100; flex-shrink: 0;
-  }
+  /* 顶栏布局来自 yaonet-ui.css 的 .yn-immersive 变体，这里只保留播放器特有属性 */
+  .site-header { z-index: 100; flex-shrink: 0; }
   /* 修复 Logo 链接样式 */
-  .site-brand { font-size: 1.35rem; font-weight: 800; letter-spacing: -.03em; cursor: pointer; display: inline-block; }
-  .site-brand span { color: var(--accent); }
+  .site-brand { cursor: pointer; }
   .site-brand:hover { opacity: 0.8; }
 
   .settings-btn {
@@ -513,8 +510,10 @@
 
 <link rel="preconnect" href="https://yaonet.de5.net" crossorigin>
 <link rel="stylesheet" href="https://yaonet.de5.net/fonts/manrope/manrope.css">
+<link rel="stylesheet" href="https://yaonet.de5.net/assets/yaonet-ui.css">
+<!-- 顶栏使用共享样式的「沉浸式」变体：<body class="yn-immersive"> -->
 </head>
-<body>
+<body class="yn-immersive">
 
 <div class="ambient" id="ambient" aria-hidden="true"></div>
 
