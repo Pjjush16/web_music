@@ -202,14 +202,15 @@
     background: color-mix(in srgb, var(--surface) 94%, transparent);
     backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
     border-top: 1px solid var(--border);
-    padding: 12px 24px 16px;
+    /* 底部留出频谱带的高度，让频谱像全屏那样独占一条，不再压在进度条和时间下面 */
+    padding: 12px 24px 46px;
     display: flex; flex-direction: column; gap: 10px;
     box-shadow: 0 -4px 24px rgba(0,0,0,0.04);
   }
   [data-theme="dark"] .player-bar { box-shadow: 0 -4px 24px rgba(0,0,0,0.3); }
 
   .bar-spectrum {
-    position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 56px;
+    position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 36px;
     pointer-events: none; z-index: -1;
   }
 
@@ -1757,7 +1758,7 @@
   // 2 = 满画质，1 = 降一档，0 = 最简。启动先给满档，实测掉帧就往下走，
   // 长期平稳再往回走。判断依据只有实测帧时，不跑基准、不看硬件参数、不缓存任何结论。
   var quality = 2;
-  var barWAnim = { np: 8, bar: 6 };   // 主线程回退路径的柱宽缓动状态
+  var barWAnim = { np: 8, bar: 8 };   // 主线程回退路径的柱宽缓动状态（Dock 与全屏同档，初始值也一致）
   var specWorker = null, specPending = false;
   (function initQuality(){
     var m = /(?:\?|&)q=(0|1|2)/.exec(location.search);
@@ -1786,8 +1787,9 @@
     'var raf=0,last=0,grad=null,gradKey="";',
     // 像素倍率：高档允许 2x（更锐），低档 1x（省一半以上填充），掉帧兜底再压到 1x
     'function capFor(full){ var c; if(q>=2) c=2; else if(q>=1) c=full?(1.5+(q-1)*0.5):2; else c=full?(1+q*0.5):(1.5+q*0.5); return Math.round(c*4)/4; }',
-    // 柱宽：高档更密（7px），低档更疏（11px，柱子少一半）
-    'function barW(full){ if(!full) return 6; var w = q>=1 ? (7+(2-q)) : (8+(1-q)*3); return Math.round(w*4)/4; }',
+    // 柱宽：高档更密（7px），低档更疏（11px，柱子少一半）。
+    // Dock 与全屏走同一套分档，否则同一首曲子两个视图的密度不一样，看着像两套 UI
+    'function barW(full){ var w = q>=1 ? (7+(2-q)) : (8+(1-q)*3); return Math.round(w*4)/4; }',
     'function fit(cv,ctx,s,full){ var c=capFor(full),d=Math.min(dpr,c); var w=Math.round(s.w*d),h=Math.round(s.h*d); if(!w||!h) return false; if(cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; gradKey=""; } ctx.setTransform(d,0,0,d,0,0); return true; }',
     'function draw(cv,ctx,s,full){ if(!cv||!ctx||!fit(cv,ctx,s,full)) return; var w=s.w,h=s.h; ctx.clearRect(0,0,w,h);',
     ' var bw=barW(full), bars=Math.floor(w/bw); if(bars<=0) return; var step=w/bars, gap=Math.max(1,step*0.25);',
@@ -2012,7 +2014,8 @@
 
     var usable = data.length;
     
-    var targetBarW = !isFullScreen ? 6 : (quality >= 2 ? 7 : (quality === 0 ? 11 : 8));
+    // 与 Worker 同一套分档（Dock 不再固定 6px，否则和全屏密度对不上）
+    var targetBarW = quality >= 2 ? 7 : (quality === 0 ? 11 : 8);
     // 回退路径没有 Worker 的帧循环可挂，就地按每帧 16% 逼近，观感一致
     var animKey = isFullScreen ? 'np' : 'bar';
     var bwNow = barWAnim[animKey];
