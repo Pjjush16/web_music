@@ -494,14 +494,12 @@
   /* 掉帧兜底：只降载，不改布局 */
   
   .now-playing.np-lite .np-vinyl{animation:none;}
-  .now-playing.np-lite .np-backdrop{filter:blur(16px) saturate(130%) brightness(.55);}
-  .now-playing.np-lite .np-cover{box-shadow:0 16px 36px rgba(0,0,0,.28);}
 
-  /* 设备性能分档：JS 静默探针把结果写到 <html data-perf>，
-     高档吃更重的背景虚化，低档从简——只动耗 GPU/CPU 的属性，不改排版 */
-  :root[data-perf="high"] .np-backdrop{filter:blur(72px) saturate(185%) brightness(.62);}
-  :root[data-perf="low"] .np-backdrop{filter:blur(24px) saturate(125%) brightness(.55);}
-  :root[data-perf="low"] .now-playing .np-cover{box-shadow:0 10px 24px rgba(0,0,0,.24);}
+  /* 画质档：由实测帧率自动切换（2 满 / 1 降 / 0 最简），只动耗 GPU 的属性，不改排版 */
+  :root[data-q="2"] .np-backdrop{filter:blur(72px) saturate(185%) brightness(.62);}
+  :root[data-q="1"] .np-backdrop{filter:blur(40px) saturate(150%) brightness(.58);}
+  :root[data-q="0"] .np-backdrop{filter:blur(18px) saturate(120%) brightness(.55);}
+  :root[data-q="0"] .now-playing .np-cover{box-shadow:0 10px 24px rgba(0,0,0,.24);}
 
   #perf-hud{position:fixed;left:8px;bottom:8px;z-index:9999;display:none;background:rgba(0,0,0,.65);color:#8f8;font:12px/1.3 ui-monospace,monospace;padding:5px 8px;border-radius:8px;pointer-events:none;white-space:pre;}
   @media (min-width: 1081px) {
@@ -1698,102 +1696,25 @@
   var isSpectrumRunning = false;
   var lastSpectrumTime = 0;
 
-  // ============ 设备性能评级（静默探测） ============
-  // 目的：性能高的设备给更漂亮的画面（更密更高清的柱子、更重的背景虚化），
-  // 性能低的设备自动从简，但保证帧率。探测只跑一次约 20ms，缓存 7 天。
-  // 指标 = "画一帧全屏频谱要多久"：按真实尺寸(1266x195)画 20 帧取均值，
-  // 每帧末尾 getImageData(1,1) 强制同步光栅化——不加这句，fillRect 的耗时会被
-  // 推迟到合成阶段，JS 侧测出来是假的（实测 6 倍降速比 10 倍还"快"）。
-  var PERF = { tier: 'mid', cost: null, cores: navigator.hardwareConcurrency || 0,
-               mem: navigator.deviceMemory || 0, source: 'default' };
+  // ============ 画质档：只认帧率，不做设备评级 ============
+  // 2 = 满画质，1 = 降一档，0 = 最简。启动先给满档，实测掉帧就往下走，
+  // 长期平稳再往回走。判断依据只有实测帧时，不跑基准、不看硬件参数、不缓存任何结论。
+  var quality = 2;
   var specWorker = null, specPending = false;
-
-  (function loadPerfTier() {
-    var q = /(?:\?|&)perf=(high|mid|low)/.exec(location.search);
-    if (q) { PERF.tier = q[1]; PERF.source = 'url'; return; }
-    try {
-      var raw = localStorage.getItem('yn.perf.v1');
-      if (!raw) return;
-      var o = JSON.parse(raw);
-      if (o && o.tier && (Date.now() - (o.ts || 0)) < 7 * 864e5) {
-        PERF.tier = o.tier; PERF.cost = o.cost; PERF.source = 'cache';
-      }
-    } catch (e) {}
+  (function initQuality(){
+    var m = /(?:\?|&)q=(0|1|2)/.exec(location.search);
+    if (m) quality = +m[1];
+    document.documentElement.setAttribute('data-q', quality);
   })();
 
-  function applyPerfTier(tier, cost) {
-    PERF.tier = tier;
-    if (cost != null) PERF.cost = cost;
-    document.documentElement.setAttribute('data-perf', tier);
-    if (specWorker) specWorker.postMessage({ t: 'state', tier: tier, lite: npLite });
-    try {
-      localStorage.setItem('yn.perf.v1', JSON.stringify({ tier: tier, cost: PERF.cost, ts: Date.now() }));
-    } catch (e) {}
+  function setQuality(q) {
+    q = Math.max(0, Math.min(2, q));
+    if (q === quality) return;
+    quality = q;
+    document.documentElement.setAttribute('data-q', q);
+    if (specWorker) specWorker.postMessage({ t: 'state', q: q });
+    else { npSpectrumCanvas.width = 0; barSpectrumCanvas.width = 0; }  // 主线程模式：清屏让它按新 dpr 重建
   }
-
-  function probeDevice() {
-    // 取"下四分位"每帧耗时而不是平均值：探针跑在真实页面上，音频解码/字体加载都会插进来，
-    // 平均值会被噪声抬高，把好设备误判成低档。四分位接近这台机器的真实下限。
-    var w = 1266, h = 195, n = 24;
-    var c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    var x = c.getContext('2d', { willReadFrequently: true }); // 探针要回读，标记后避免每次同步读回都重建后备缓冲
-    if (!x) return null;
-    var g = x.createLinearGradient(0, h, 0, 0);
-    g.addColorStop(0, 'rgba(45,90,74,.65)');
-    g.addColorStop(0.45, 'rgba(127,191,168,.38)');
-    g.addColorStop(1, 'rgba(127,191,168,0)');
-    function frame() {
-      x.clearRect(0, 0, w, h);
-      x.fillStyle = g;
-      for (var i = 0; i < 64; i++) {
-        var bh = 40 + 55 * Math.sin(i * 0.31);
-        x.fillRect(i * (w / 64), h - bh, (w / 64) * 0.75, bh);
-      }
-      x.getImageData(0, 0, 1, 1);
-    }
-    frame(); frame();  // 预热：渐变与后备缓冲首次分配不计入
-    var times = [];
-    for (var k = 0; k < n; k++) {
-      var t0 = performance.now();
-      frame();
-      times.push(performance.now() - t0);
-    }
-    times.sort(function (a, b) { return a - b; });
-    return times[Math.floor(times.length * 0.25)];
-  }
-
-  function tierForCost(cost) {
-    // 阈值按"下四分位每帧耗时"标定，见 README 的实测表
-    if (cost <= 0.8) return 'high';
-    if (cost <= 2.2) return 'mid';
-    // 多核设备（8 核以上）即使单帧偏慢也给中档：这类机器多半是 GPU 被软件合成绕过，
-    // 不是真的弱，直接压成低档会让画面白白变糙
-    if ((navigator.hardwareConcurrency || 0) >= 8 && cost <= 4.5) return 'mid';
-    return 'low';
-  }
-
-  function rateDevice() {
-    if (PERF.source === 'url' || PERF.source === 'cache') { applyPerfTier(PERF.tier, PERF.cost); return; }
-    if (document.hidden) { setTimeout(rateDevice, 1200); return; }  // 后台标签页会被节流，测不准
-    var cost = null;
-    try { cost = probeDevice(); } catch (e) {}
-    if (cost == null) { applyPerfTier('mid', null); return; }
-    // 首次结果差就隔一会儿再测一次取更快的那次：只信"这台机器能跑多快"，不信"当时有多忙"
-    if (cost > 1.6) {
-      setTimeout(function () {
-        if (document.hidden) { applyPerfTier(tierForCost(cost), cost); return; }
-        var second = null;
-        try { second = probeDevice(); } catch (e) {}
-        if (second != null && second < cost) cost = second;
-        applyPerfTier(tierForCost(cost), cost);
-      }, 600);
-      return;
-    }
-    applyPerfTier(tierForCost(cost), cost);
-  }
-
-  applyPerfTier(PERF.tier, PERF.cost);
 
   // ============ 频谱渲染 Worker ============
   // 频谱的每帧填充与合成搬到 Worker + OffscreenCanvas：主线程只负责音频采样和歌词，
@@ -1802,13 +1723,13 @@
   var SPECTRUM_WORKER_SRC = [
     'var npCv=null,barCv=null,npCtx=null,barCtx=null,npS={w:0,h:0},barS={w:0,h:0},dpr=1;',
     'var vis=new Float32Array(64),target=new Float32Array(64);',
-    'var playing=false,active="bar",tier="mid",lite=false;',
+    'var playing=false,active="bar",q=2;',
     'var base=[45,90,74],light=[127,191,168];',
     'var raf=0,last=0,grad=null,gradKey="";',
     // 像素倍率：高档允许 2x（更锐），低档 1x（省一半以上填充），掉帧兜底再压到 1x
-    'function capFor(full){ if(lite) return 1; if(tier==="high") return 2; if(tier==="low") return 1; return 1.5; }',
+    'function capFor(full){ if(q>=2) return 2; if(q===1) return full?1.5:2; return full?1:1.5; }',
     // 柱宽：高档更密（7px），低档更疏（11px，柱子少一半）
-    'function barW(full){ if(!full) return 6; return tier==="high"?7:(tier==="low"?11:8); }',
+    'function barW(full){ if(!full) return 6; return q>=2?7:(q===0?11:8); }',
     'function fit(cv,ctx,s,full){ var c=capFor(full),d=Math.min(dpr,c); var w=Math.round(s.w*d),h=Math.round(s.h*d); if(!w||!h) return false; if(cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; gradKey=""; } ctx.setTransform(d,0,0,d,0,0); return true; }',
     'function draw(cv,ctx,s,full){ if(!cv||!ctx||!fit(cv,ctx,s,full)) return; var w=s.w,h=s.h; ctx.clearRect(0,0,w,h);',
     ' var bw=barW(full), bars=Math.floor(w/bw); if(bars<=0) return; var step=w/bars, gap=Math.max(1,step*0.25);',
@@ -1824,9 +1745,9 @@
     'function ensure(){ if(!raf){ last=0; raf=requestAnimationFrame(tick); } }',
     'onmessage=function(e){ var m=e.data||{};',
     ' if(m.t==="ping"){ postMessage({t:"pong"}); return; }',
-    ' if(m.t==="init"){ npCv=m.np; barCv=m.bar; npCtx=npCv.getContext("2d"); barCtx=barCv.getContext("2d"); npS.w=m.npSize[0]; npS.h=m.npSize[1]; barS.w=m.barSize[0]; barS.h=m.barSize[1]; dpr=m.dpr||1; tier=m.tier||"mid"; lite=!!m.lite; if(m.colors){ base=m.colors.base||base; light=m.colors.light||light; } gradKey=""; postMessage({t:"ready"}); ensure(); return; }',
+    ' if(m.t==="init"){ npCv=m.np; barCv=m.bar; npCtx=npCv.getContext("2d"); barCtx=barCv.getContext("2d"); npS.w=m.npSize[0]; npS.h=m.npSize[1]; barS.w=m.barSize[0]; barS.h=m.barSize[1]; dpr=m.dpr||1; q=(m.q!=null?m.q:2); if(m.colors){ base=m.colors.base||base; light=m.colors.light||light; } gradKey=""; postMessage({t:"ready"}); ensure(); return; }',
     ' if(m.t==="size"){ npS.w=m.npSize[0]; npS.h=m.npSize[1]; barS.w=m.barSize[0]; barS.h=m.barSize[1]; dpr=m.dpr||1; gradKey=""; ensure(); return; }',
-    ' if(m.t==="state"){ if(m.tier) tier=m.tier; if(m.lite!=null) lite=!!m.lite; gradKey=""; ensure(); return; }',
+    ' if(m.t==="state"){ if(m.q!=null) q=m.q; gradKey=""; ensure(); return; }',
     ' if(m.t==="colors"){ if(m.base) base=m.base; if(m.light) light=m.light; gradKey=""; ensure(); return; }',
     ' if(m.t==="active"){ active=(m.which==="np")?"np":"bar"; return; }',
     ' if(m.t==="frame"){ if(m.bands&&m.bands.length>=64){ for(var i=0;i<64;i++) target[i]=m.bands[i]; } playing=!!m.playing; ensure(); return; }',
@@ -1878,7 +1799,7 @@
           npSize: [npSpectrumCanvas.clientWidth, npSpectrumCanvas.clientHeight],
           barSize: [barSpectrumCanvas.clientWidth, barSpectrumCanvas.clientHeight],
           dpr: window.devicePixelRatio || 1,
-          tier: PERF.tier, lite: npLite,
+          q: quality,
           colors: { base: spectrumColor, light: spectrumColorLight }
         }, [npO, barO]);
         specWorker = w;
@@ -1902,13 +1823,9 @@
   }
 
   initSpectrumEngine();
-  // 评级放到空闲时跑，不抢首屏；缓存命中时上面已经 apply 过了
-  if ('requestIdleCallback' in window) requestIdleCallback(function () { rateDevice(); }, { timeout: 1500 });
-  else setTimeout(rateDevice, 800);
 
-  // ---- 帧率监测与降载兜底（封面视图出现掉帧时自动减负，恢复后自动还原）----
-  var npLite = false, perfEma = 0, baseEma = 0, badFrames = 0, goodFrames = 0;
-  var liteRestores = 0; // 每恢复一次，下次要求更长的平稳期，防止分辨率反复上下跳
+  // ---- 帧率监测：掉帧就降画质，平稳再升回去（唯一依据是实测帧时）----
+  var perfEma = 0, baseEma = 0, goodFrames = 0, upBackoff = 0;
   var perfHud = null, debugPerf = /(?:\?|&)debug=1/.test(location.search);
   if (debugPerf) {
     perfHud = document.createElement('div');
@@ -1916,21 +1833,9 @@
     perfHud.style.display = 'block';
     document.body.appendChild(perfHud);
   }
-  function setNpLite(on) {
-    if (npLite === on) return;
-    npLite = on;
-    npModal.classList.toggle('np-lite', on);
-    if (specWorker) {
-      // 画布已被 Worker 接管，主线程改 width 无效（甚至报错），只能通知它重设分辨率
-      specWorker.postMessage({ t: 'state', tier: PERF.tier, lite: on });
-    } else {
-      // 主线程模式：清成 0 让下一帧按新 dpr 重建后备缓冲
-      npSpectrumCanvas.width = 0; barSpectrumCanvas.width = 0;
-    }
-  }
-  // 掉帧判定：滚动窗口里"迟到帧占比"，不再拿"关掉全屏时的帧率"当参照——
-  // 降速设备上基线自己就掉了，参照点会跟着一起塌，兜底永远不触发。
-  // 单帧毛刺不算，必须持续掉帧才降载；标称间隔取窗口中位数，60/90/120Hz 都自适应。
+
+  // 掉帧判定：滚动 60 帧窗口里"迟到帧占比"。标称帧间隔取窗口中位数，
+  // 60/90/120Hz 设备都自适应；单帧毛刺不算，必须持续掉帧才降档。
   var frameWin = [];
   function trackPerf(dt) {
     if (!dt || dt > 250) return;
@@ -1950,18 +1855,21 @@
 
     if (ratio > 0.18) {
       goodFrames = 0;
-      if (!npLite) setNpLite(true);
+      if (quality > 0) { setQuality(quality - 1); frameWin.length = 0; }
     } else if (ratio <= 0.05) {
       goodFrames++;
-      var needGood = 180 * (1 + liteRestores * 4);
-      if (goodFrames > needGood && npLite) { setNpLite(false); liteRestores++; }
+      // 每次升档后要求更长的平稳期；连续失败 3 次就不再往上试，避免反复抖
+      var need = upBackoff >= 3 ? Infinity : 240 * (1 + upBackoff * 3);
+      if (goodFrames > need && quality < 2) {
+        setQuality(quality + 1); upBackoff++; goodFrames = 0; frameWin.length = 0;
+      }
     } else {
       goodFrames = 0;
     }
+
     if (perfHud) {
       perfHud.textContent = 'fps ' + (1000 / perfEma).toFixed(0) + '  frame ' + perfEma.toFixed(1) + 'ms' +
-        '  base ' + (1000 / (baseEma || 16.66)).toFixed(0) + '\nlite ' + (npLite ? 'ON' : 'off') +
-        '  tier ' + PERF.tier + (PERF.cost != null ? ' (' + PERF.cost.toFixed(2) + 'ms)' : '') +
+        '  base ' + (1000 / (baseEma || 16.66)).toFixed(0) + '\nquality ' + quality +
         '  ' + (specWorker ? 'worker' : (specPending ? 'pending' : 'main'));
     }
   }
@@ -2026,8 +1934,7 @@
     var dpr = window.devicePixelRatio || 1;
     // 全屏频谱仅 130px 高，1.5x 已足够清晰；2x 会让每帧填充像素接近翻倍。
     // 掉帧兜底时必须真的降像素：竖屏柱状图 1x 也看不出锯齿，像素量却是 1.5x 的 44%
-    var dprCap = npLite ? 1
-      : (PERF.tier === 'high' ? 2 : (PERF.tier === 'low' ? 1 : (isFullScreen ? 1.5 : 2)));
+    var dprCap = quality >= 2 ? 2 : (quality === 1 ? (isFullScreen ? 1.5 : 2) : (isFullScreen ? 1 : 1.5));
     dpr = Math.min(dpr, dprCap);
     var w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
@@ -2041,8 +1948,7 @@
 
     var usable = data.length;
     
-    var targetBarW = !isFullScreen ? 6
-      : (PERF.tier === 'high' ? 7 : (PERF.tier === 'low' ? 11 : 8));
+    var targetBarW = !isFullScreen ? 6 : (quality >= 2 ? 7 : (quality === 0 ? 11 : 8));
     var bars = Math.floor(w / targetBarW);
     if (bars <= 0) return;
     
