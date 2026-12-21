@@ -79,15 +79,15 @@
   },
   "audio/水手 - 郑智化.m4a": {
     "acoustid_used": false,
-    "album": "现在进行式",
-    "artist": "鄭智化",
+    "album": "让我拥抱你入梦 让风吹 水手（黑胶版）",
+    "artist": "郑智化",
     "cover": "水手 - 郑智化.jpg",
     "genres": [
       "mandopop"
     ],
     "lyrics": "水手 - 郑智化.lrc",
-    "mb_recording": "2889734e-a5f2-44b8-8674-4f52675de7aa",
-    "mb_release": "c798892b-6a1a-4190-b36e-1e378e29e86e",
+    "mb_recording": "",
+    "mb_release": "",
     "status": "ok",
     "title": "水手"
   },
