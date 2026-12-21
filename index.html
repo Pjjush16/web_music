@@ -939,11 +939,24 @@
     if (!isUrl) {
       renderLyrics(parseLRC(lStr));
     } else {
-      fetch(lStr, { cache: 'no-store', credentials: 'omit' })
-        .then(function (r) {
-          if (!r.ok) throw new Error('HTTP ' + r.status);
-          return r.text();
-        })
+      // Pages 冷启动偶发 503（同一文件重试即 200），先静默重试一次再报错
+      var tryFetch = function (attempt) {
+        return fetch(lStr, { cache: 'no-store', credentials: 'omit' })
+          .then(function (r) {
+            if (!r.ok) {
+              var retriable = r.status === 503 || r.status === 502 || r.status === 504 || r.status === 429;
+              throw Object.assign(new Error('HTTP ' + r.status), { retriable: retriable });
+            }
+            return r.text();
+          })
+          .catch(function (e) {
+            if (attempt < 2 && (e.retriable || e.name === 'TypeError')) {
+              return new Promise(function (res) { setTimeout(res, 700); }).then(function () { return tryFetch(attempt + 1); });
+            }
+            throw e;
+          });
+      };
+      tryFetch(1)
         .then(function (text) {
           if (!text || text.indexOf('<html') > -1) throw new Error('返回内容异常');
           if (currentId === track.id) {
