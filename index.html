@@ -272,7 +272,7 @@
   .pb-bar-fill { position: absolute; left: 0; top: 0; height: 100%; border-radius: 999px; background: var(--text); width: 0%; transition: width 0.1s linear; }
 
   /* ==================== 全屏 Now Playing ==================== */
-  .now-playing{position:fixed;inset:0;z-index:300;overflow:hidden}
+  .now-playing{position:fixed;inset:0;z-index:300;overflow:hidden;background:var(--bg);}
   .now-playing[hidden]{display:none}
   /* 用封面自身模糊（静态，一次光栅化）替代 backdrop-filter（每帧重算整屏，是主要帧率瓶颈）。
      取色渐变 --np-tint 由 JS 按封面主色生成，叠在模糊封面之上，视觉与原方案一致且始终不透明。 */
@@ -288,6 +288,12 @@
   .np-spectrum{position:absolute;left:0;right:0;bottom:0;width:100vw;height:130px;pointer-events:none;z-index:1;transform:translateZ(0);will-change:transform;}
   .np-content{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;width:100%;max-width:720px;padding:0 24px;max-height:calc(100vh - 100px);}
   .np-view-cover{display:flex;flex-direction:column;align-items:center;transition:opacity .3s,transform .3s;width:100%;}
+  /* 打开过场：封面从 Dock 放大上来的同一时间，信息层从下方淡入，避免"封面还在飞、控件已就位"的割裂 */
+  .np-view-cover .np-info,
+  .np-content > .np-progress-row,
+  .np-content > .np-controls {
+    transition: opacity .34s ease, transform .4s cubic-bezier(.2,.85,.25,1);
+  }
   .np-view-cover.hidden{opacity:0;pointer-events:none;transform:scale(.95);}
   .np-art{display:flex;align-items:center;justify-content:center;position:relative;margin-bottom:20px;}
   .np-cover{width:min(300px,55vw);height:min(300px,55vw);border-radius:min(20px,4vw);position:relative;z-index:2;box-shadow:0 30px 80px rgba(0,0,0,.35);display:grid;place-items:center;background:var(--accent-soft);overflow:hidden;}
@@ -995,27 +1001,51 @@
     updateLyricsHighlight(audio.currentTime);
   }
 
-  function updateLyricsHighlight(currentTime) {
-    if (!currentLyrics.length || currentLyrics[0].time === -1) return;
+  function lyricIndexAt(t) {
+    if (!currentLyrics.length || currentLyrics[0].time === -1) return -1;
     var idx = -1;
     for (var i = 0; i < currentLyrics.length; i++) {
-      if (currentTime >= currentLyrics[i].time) idx = i; else break;
+      if (t >= currentLyrics[i].time) idx = i; else break;
     }
+    return idx;
+  }
+
+  function paintLyricActive(idx) {
+    var lines = npLyricsContent.querySelectorAll('.lyric-line');
+    for (var j = 0; j < lines.length; j++) {
+      if (j === idx) lines[j].classList.add('active'); else lines[j].classList.remove('active');
+    }
+  }
+
+  // 目标滚动位置：用「内容坐标」算，不用 offsetTop —— 容器带 transform 后成了 offsetParent，
+  // offsetTop 不再包含顶部 30vh 留白，每句都会少滚那一段。
+  function lyricScrollTarget(idx) {
+    var lines = npLyricsContent.querySelectorAll('.lyric-line');
+    if (idx < 0 || !lines[idx] || !npViewLyrics.clientHeight) return null;
+    var vr = npViewLyrics.getBoundingClientRect();
+    var lr = lines[idx].getBoundingClientRect();
+    var top = lr.top - vr.top + npViewLyrics.scrollTop + lr.height / 2 - npViewLyrics.clientHeight / 2;
+    var maxTop = npViewLyrics.scrollHeight - npViewLyrics.clientHeight;
+    return Math.max(0, Math.min(top, maxTop));
+  }
+
+  // 直接跳到位（不给缓动）：切进歌词视图时用，避免从顶部一路滑下来
+  function snapLyricTo(idx) {
+    var top = lyricScrollTarget(idx);
+    if (top === null) return;
+    stopLyricFollow();
+    npViewLyrics.scrollTop = top;
+    applyLyricFade();
+  }
+
+  function updateLyricsHighlight(currentTime) {
+    var idx = lyricIndexAt(currentTime);
     if (idx !== currentLyricIndex) {
       currentLyricIndex = idx;
-      var lines = npLyricsContent.querySelectorAll('.lyric-line');
-      for (var j = 0; j < lines.length; j++) {
-        if (j === idx) lines[j].classList.add('active'); else lines[j].classList.remove('active');
-      }
-      if (idx >= 0 && lines[idx] && !userScrolling) {
-        // 用「内容坐标」算目标位置，不用 offsetTop：容器一旦带上 transform（合成层加速），
-        // 就会变成子元素的 offsetParent，offsetTop 不再包含顶部 30vh 留白，每句都会少滚那一段。
-        var vr = npViewLyrics.getBoundingClientRect();
-        var lr = lines[idx].getBoundingClientRect();
-        var top = lr.top - vr.top + npViewLyrics.scrollTop + lr.height / 2 - npViewLyrics.clientHeight / 2;
-        var maxTop = npViewLyrics.scrollHeight - npViewLyrics.clientHeight;
-        top = Math.max(0, Math.min(top, maxTop));
-        followLyricTo(top);
+      paintLyricActive(idx);
+      if (idx >= 0 && !userScrolling) {
+        var top = lyricScrollTarget(idx);
+        if (top !== null) followLyricTo(top);
       }
     }
   }
@@ -2106,12 +2136,107 @@
 
   var historyState = 'main';
 
+  // ============ 打开/收起全屏播放器的过场 ============
+  // 用 FLIP：先量「Dock 封面」和「全屏封面」两个矩形，把全屏封面用 transform 缩回 Dock 的位置，
+  // 再放回原位 —— 全程只动 transform / opacity，走合成层，低算力设备也不会掉帧。
+  var NP_EASE = 'cubic-bezier(.2,.85,.25,1)';
+  var npMotionOff = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  function npReplayAnim(el) {
+    if (!el) return;
+    el.style.animation = 'none';
+    void el.offsetWidth;   // 打断上一轮动画，强制重新开始
+    el.style.animation = '';
+  }
+
+  function resetCoverPlayIn() {
+    npCover.style.transition = 'none';
+    npCover.style.transform = '';
+    npCover.style.opacity = '';
+    npCover.style.transformOrigin = '';
+    npInfoLayer().forEach(function (el) {
+      el.style.transition = ''; el.style.opacity = ''; el.style.transform = '';
+    });
+  }
+
+  function npInfoLayer() {
+    // 注意：进度行和控件栏不在 .np-view-cover 里（切歌词时它们要留着），是 .np-content 的直接子元素
+    return npModal.querySelectorAll('.np-view-cover .np-info, .np-content > .np-progress-row, .np-content > .np-controls');
+  }
+
+  // 信息层（标题/分类/进度/控件）延后一点从下方淡入。起始帧用行内样式硬落，
+  // 只靠加/删 class 的话浏览器可能不提交起始状态，过渡会失效、控件直接弹到位。
+  function introInfoLayer() {
+    if (npMotionOff) return;
+    var els = npInfoLayer();
+    for (var i = 0; i < els.length; i++) {
+      els[i].style.transition = 'none';
+      els[i].style.opacity = '0';
+      els[i].style.transform = 'translateY(18px)';
+    }
+    void npModal.offsetWidth;
+    setTimeout(function () {
+      if (!npOpen) return;
+      for (var j = 0; j < els.length; j++) {
+        els[j].style.transition = '';
+        els[j].style.opacity = '';
+        els[j].style.transform = '';
+      }
+    }, 110);
+  }
+
+  var NP_VINYL_DELAY = '.34s';  // 封面落定后再把唱片抽出来
+
+  function playNpIntro() {
+    var backdrop = npModal.querySelector('.np-backdrop');
+    var vinyl = npModal.querySelector('.np-vinyl');
+    npReplayAnim(backdrop);
+    npReplayAnim(vinyl);
+    if (vinyl) vinyl.style.animationDelay = NP_VINYL_DELAY;
+
+    resetCoverPlayIn();
+    if (npMotionOff) return;
+    var to = npCover.getBoundingClientRect();
+    var from = pbCover.getBoundingClientRect();
+    if (!to.width || !to.height || !from.width) return;
+    var scale = from.width / to.width;
+    var dx = (from.left + from.width / 2) - (to.left + to.width / 2);
+    var dy = (from.top + from.height / 2) - (to.top + to.height / 2);
+
+    npCover.style.transition = 'none';
+    npCover.style.transformOrigin = 'center center';
+    npCover.style.transform = 'translate(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px) scale(' + scale.toFixed(4) + ')';
+    npCover.style.opacity = '.6';
+    void npCover.offsetWidth;   // 让起始帧真正落定，否则两次赋值会被合并、动画不触发
+    npCover.style.transition = 'transform .58s ' + NP_EASE + ', opacity .34s ease-out';
+    npCover.style.transform = 'translate(0px,0px) scale(1)';
+    npCover.style.opacity = '1';
+  }
+
+  // 收起：封面缩回 Dock 原位；歌词视图开着时不飞（那时候封面是隐藏的）
+  function playNpOutro(done) {
+    var coverVisible = !npViewCover.classList.contains('hidden');
+    var to = pbCover.getBoundingClientRect();
+    var from = npCover.getBoundingClientRect();
+    if (npMotionOff || !coverVisible || !to.width || !from.width) { done(); return; }
+    var scale = to.width / from.width;
+    var dx = (to.left + to.width / 2) - (from.left + from.width / 2);
+    var dy = (to.top + to.height / 2) - (from.top + from.height / 2);
+    npCover.style.transition = 'transform .32s cubic-bezier(.45,0,.75,1), opacity .3s ease-in';
+    npCover.style.transform = 'translate(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px) scale(' + scale.toFixed(4) + ')';
+    npCover.style.opacity = '0';
+    setTimeout(done, 300);
+  }
+
   function openNP() {
     if (!currentId || npOpen) return;
     npOpen = true;
     npModal.hidden = false;
     npModal.classList.remove('closing');
     document.body.style.overflow = 'hidden';
+    // 封面视图先瞬间就位：它自带 opacity/scale 过渡，若不关掉，FLIP 量到的终点会是被
+    // 缩小 0.95 的不准矩形，飞入轨迹就会偏。
+    npViewCover.style.transition = 'none';
     npViewCover.classList.remove('hidden');
     npViewLyrics.classList.add('hidden');
     npViewLyrics.classList.remove('active');
@@ -2127,17 +2252,23 @@
 
     if (isPlaying || isSpectrumRunning) startSpectrum();
     else drawSpectrum(npSpectrumCanvas, npSpectrumCtx, visData, true);
+
+    playNpIntro();
+    introInfoLayer();
+    requestAnimationFrame(function () { npViewCover.style.transition = ''; });
   }
 
   function closeNP(fromPopstate) {
     if (!npOpen) return;
     npOpen = false;
     npModal.classList.add('closing');
-    setTimeout(() => {
+    playNpOutro(function () {
+      if (npOpen) return;   // 收起动画期间又被打开了，别把新打开的面板藏掉
       npModal.hidden = true;
       npModal.classList.remove('closing');
       document.body.style.overflow = '';
-    }, 200);
+      resetCoverPlayIn();
+    });
 
     if (!fromPopstate) {
       if (history.state && history.state.modal === 'np') {
@@ -2241,7 +2372,16 @@
       npLyricsMask.classList.add('active');
       npViewLyrics.classList.add('active');
       npToggleLyricsBtn.classList.add('active');
-      if (isPlaying || currentLyricIndex !== -1) updateLyricsHighlight(audio.currentTime);
+      // 刚切进歌词视图时 currentLyricIndex 早就等于当前句了，updateLyricsHighlight 的去重
+      // 判断会直接 return，导致首句不定位、要等下一句才后知后觉地滚。这里主动定位一次，
+      // 并在淡入结束、行高稳定后再校正一次。
+      var idxNow = lyricIndexAt(audio.currentTime);
+      if (idxNow >= 0) { currentLyricIndex = idxNow; paintLyricActive(idxNow); }
+      snapLyricTo(idxNow);
+      requestAnimationFrame(function () { if (!userScrolling) snapLyricTo(idxNow); });
+      setTimeout(function () {
+        if (!userScrolling && npViewCover.classList.contains('hidden')) snapLyricTo(lyricIndexAt(audio.currentTime));
+      }, 340);
     }
   });
 
