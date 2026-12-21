@@ -305,7 +305,7 @@
   .np-view-lyrics{position:absolute;inset:0;will-change:scroll-position;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding:30vh 0 20vh;box-sizing:border-box;scroll-behavior:auto;-webkit-overflow-scrolling:touch;}
   .np-view-lyrics::-webkit-scrollbar{display:none;}
   #np-lyrics-content{display:flex;flex-direction:column;align-items:center;width:100%;transform:translateZ(0);will-change:transform;}
-  .lyric-line{font-size:1.1rem;line-height:1.6;color:rgba(255,255,255,.3);text-align:center;padding:12px 0;transform:scale(1);transition:color .3s,transform .38s cubic-bezier(.22,.61,.36,1);font-weight:600;}
+  .lyric-line{font-size:1.1rem;line-height:1.6;color:rgba(255,255,255,.3);text-align:center;padding:12px 0;transform:scale(1);transition:color .3s,transform .38s cubic-bezier(.22,.61,.36,1);font-weight:600;/* 折行 + 为放大留余量：容器按 max-content 排布，长句会被撑出边界；高亮行还会 scale 到 1.08~1.14，所以基准宽度要小于 100% 才不会被裁 */width:100%;max-width:87%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;}
   /* 高亮只改颜色和 transform，字号/字重不动，避免每换一句就整列表重排 */
   .lyric-line.active{color:rgba(255,255,255,.92);transform:scale(1.12);}
 
@@ -448,7 +448,7 @@
     }
     .np-view-lyrics { padding: 15vh 0; }
 
-    .lyric-line { font-size: 1.4rem; padding: 16px 0; }
+    .lyric-line { font-size: 1.4rem; padding: 16px 0; max-width: 85%; }
     .lyric-line.active { transform: scale(1.14); }
 
     .np-progress-row {
@@ -483,7 +483,7 @@
 
     .np-lyrics-mask { border-radius: 12px; }
     .np-view-lyrics { padding: 10vh 0; }
-    .lyric-line { font-size: 1rem; padding: 8px 0; }
+    .lyric-line { font-size: 1rem; padding: 8px 0; max-width: 91%; }
     .lyric-line.active { transform: scale(1.08); }
 
     .np-progress-row { max-width: 80%; margin-bottom: 8px; }
