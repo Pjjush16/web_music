@@ -362,7 +362,19 @@ def identify_acoustid(path, api_key):
 
     try:
         duration, fp = acoustid.fingerprint_file(str(path))
-        data = acoustid.lookup(api_key, fp, duration, meta="recordings")
+        # pyacoustid 的 lookup() 只塞 client，塞不进 user，所以自己组参数走它的
+        # _api_request（它负责把请求体做 gzip，这一步不能省）。
+        params = {
+            "format": "json",
+            "client": api_key,
+            "duration": int(duration),
+            "fingerprint": fp,
+            "meta": "recordings",
+        }
+        user_key = os.environ.get("ACOUSTID_USER_KEY", "").strip()
+        if user_key:
+            params["user"] = user_key
+        data = acoustid._api_request(acoustid._get_lookup_url(), params, timeout=REQ_TIMEOUT)
     except Exception as e:
         log(f"  [warn] AcoustID 失败: {e}")
         return {}

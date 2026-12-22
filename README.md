@@ -69,6 +69,17 @@ GitHub Pages            播放器读取 manifest.json
 2. **MusicBrainz 文本搜索** —— 用 artist + title 搜，要求匹配分 ≥ 85
 3. **AcoustID 音频指纹** —— 前两层都失败、且配置了 `ACOUSTID_API_KEY` 时才触发，识别出结果后再用 artist + title 回查 MusicBrainz
 
+AcoustID 需要两个 key，注意别混：
+
+| Secret | 是什么 | 从哪拿 |
+| --- | --- | --- |
+| `ACOUSTID_API_KEY` | 应用级 key（请求里的 `client`） | <https://acoustid.org/new-application> 注册应用 |
+| `ACOUSTID_USER_KEY` | 账号级 key（请求里的 `user`） | <https://acoustid.org/account/api-key> |
+
+服务端从 **2027-01-01** 起强制要求 lookup 带 `user`（公告见 <https://blog.acoustid.org/posts/2026-11-19-user-api-keys-required-for-lookups/>）。
+只填 `ACOUSTID_API_KEY` 在截止日前仍可用，跨年后会被拒。key 不对时日志会直接写
+`AcoustID 拒绝请求: code=4 message='invalid API key'`，不会再有那种看不出原因的 `status: error`。
+
 拿到 MBID 之后：
 
 - **封面**：人工覆盖表指定的封面 → 同目录已有封面 → 音频内嵌封面 → Cover Art Archive（基于 release MBID）→ iTunes 搜索兜底，最终落成同目录的 `<文件名>.jpg`

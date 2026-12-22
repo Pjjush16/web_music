@@ -45,6 +45,7 @@ jobs:
       - name: Scrape
         env:
           ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}
+          ACOUSTID_USER_KEY: ${{ secrets.ACOUSTID_USER_KEY }}
         run: python scripts/scrape.py
 
       - name: Build manifest
