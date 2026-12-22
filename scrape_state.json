@@ -12,15 +12,15 @@
   },
   "audio/Higher - Tobu.m4a": {
     "acoustid_used": false,
-    "album": "Best of Tobu 2023 - Ultimate Electronic Video Gaming Mix",
+    "album": "Higher",
     "artist": "Tobu",
     "cover": "Higher - Tobu.jpg",
     "genres": [
       "house"
     ],
     "lyrics": null,
-    "mb_recording": "0aabe96b-d152-4285-b074-95aee50368d9",
-    "mb_release": "4bea6e3f-c731-42f2-9fa0-10bfdbe705c2",
+    "mb_recording": "",
+    "mb_release": "",
     "status": "ok",
     "title": "Higher"
   },
@@ -148,8 +148,8 @@
       "mandopop"
     ],
     "lyrics": "起风了 - 周深.lrc",
-    "mb_recording": "52727392-1bd1-4d48-a0c0-31ba85c68e40",
-    "mb_release": "c7989998-3f0f-47bd-8038-6729e1c71ce8",
+    "mb_recording": "",
+    "mb_release": "",
     "status": "ok",
     "title": "起风了"
   },
