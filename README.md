@@ -91,6 +91,33 @@ AcoustID 需要两个 key，注意别混：
 
 每个文件处理完记在 `scrape_state.json` 里，重复运行不会反复请求外部接口。各接口之间有固定间隔（MusicBrainz 1.1 秒、Cover Art 0.5 秒等），遵守对方的速率要求。
 
+### 增量：只刮新增和改动过的文件
+
+`scrape_state.json` 里给每首歌记了三样东西：文件内容指纹（sha1）、覆盖表里对应条目的指纹、
+上次结论。三者都没变就直接跳过，一个外部请求都不发：
+
+```
+[2/5] audio/起风了 - 周深.m4a
+  [skip] 文件与覆盖表都没变，沿用上次结果
+```
+
+要重刮：
+
+```bash
+python scripts/scrape.py --force              # 全库重刮
+python scripts/scrape.py --only 情绪回收站     # 只刮路径里含这个片段的
+```
+
+CI 上对应 `workflow_dispatch` 的 `force` 复选（也认 `FORCE_SCRAPE=1` 环境变量）。
+
+注意两个刻意的取舍：
+
+- 用 sha1 而不是 mtime/size：CI 每次都是全新 checkout，mtime 全是"刚刚"，比了永远不等
+- 签名在**成功走完**之后才写。中途 `no_title` 或异常不会留下"已完成"标记，下次还会重试
+
+副作用是：上次没找到歌词的歌，之后不会再自动去 LRCLIB 重问（跳过就等于认了"没有"）。
+真想要就 `--force` 一个。
+
 ### build_manifest.py：生成清单
 
 扫描 `audio/`，用 mutagen 读标签；`.m4a`/`.webm` 里 mutagen 读不到的东西（时长、部分标签）用 `ffprobe` 兜底。

@@ -20,6 +20,8 @@
 （详见 scripts/overrides.py 的表头说明）。
 """
 
+import argparse
+import hashlib
 import json
 import os
 import re
@@ -56,6 +58,28 @@ ACOUSTID_MIN_SCORE = 0.5
 
 def log(msg):
     print(msg, flush=True)
+
+
+def file_sig(path):
+    """文件内容指纹。用它判断"这首歌还是原来那首歌"。
+
+    不用 mtime：CI 每次都是全新 checkout，所有文件 mtime 都是"刚刚"，
+    比了也永远不相等。也不用 size：换一首同码率的歌大小可能撞上。
+    """
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()[:16]
+
+
+def override_sig(entry):
+    """覆盖表里某首歌的指纹：改了覆盖表，这首歌就该重刮一次。"""
+    if not entry:
+        return ""
+    return hashlib.sha1(
+        json.dumps(entry, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:12]
 
 
 def load_state():
@@ -736,7 +760,19 @@ def read_acoustid_keys():
     return app_key, user_key
 
 
-def main():
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description="刮削 audio/ 下的音频元数据、封面与歌词")
+    ap.add_argument("--force", action="store_true",
+                    help="忽略缓存，全库重刮（默认只处理新增或改动过的文件）")
+    ap.add_argument("--only", action="append", default=[], metavar="PATH",
+                    help="只处理路径里包含这个片段的文件，可重复")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    force = args.force or os.environ.get("FORCE_SCRAPE", "").strip().lower() in ("1", "true", "yes")
+
     api_key, user_key = read_acoustid_keys()
     if api_key:
         log(f"已启用 AcoustID 指纹兜底（client=应用 key{', user=用户 key' if user_key else '，未配置用户 key'}）")
@@ -758,19 +794,34 @@ def main():
         raise SystemExit(2)
 
     files = list(iter_audio_files())
-    log(f"发现 {len(files)} 个音频文件")
+    if args.only:
+        picked = [p for p in files if any(frag in p.as_posix() for frag in args.only)]
+        log(f"按 --only 过滤：{len(picked)}/{len(files)} 个文件")
+        files = picked
+    log(f"发现 {len(files)} 个音频文件{'（--force，全部重刮）' if force else ''}")
     if not files:
         save_state(state)
         return
 
+    skipped = 0
     for idx, path in enumerate(files, 1):
         log(f"[{idx}/{len(files)}] {path}")
         key = path.as_posix()
         entry = state.setdefault(key, {})
+        ov = overrides.for_path(ov_table, path)
+
+        # 增量：文件没变、覆盖表没动、上次结论是 ok，就不再打任何外部接口。
+        # 以前是每次都把全库重刮一遍，五首歌就要十几个请求，还常年喂出 503。
+        sig = file_sig(path)
+        osig = override_sig(ov)
+        if (not force and entry.get("status") == "ok"
+                and entry.get("sig") == sig and entry.get("ov") == osig):
+            log("  [skip] 文件与覆盖表都没变，沿用上次结果")
+            skipped += 1
+            continue
 
         tags = read_tags(path)
         path_meta = parse_from_path(path)
-        ov = overrides.for_path(ov_table, path)
 
         title = tags["title"] or path_meta["title"]
         artist = tags["artist"] or path_meta["artist"]
@@ -916,7 +967,13 @@ def main():
         entry["mb_recording"] = mb_info.get("mb_recording", "")
         entry["mb_release"] = mb_info.get("mb_release", "")
         entry["acoustid_used"] = acoustid_used
+        # 签名最后写：中途失败（no_title 等）不会留下"已完成"的标记
+        entry["sig"] = sig
+        entry["ov"] = osig
+        entry["scraped_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
+    if skipped:
+        log(f"跳过 {skipped} 首未变化的文件（要重刮加 --force）")
     save_state(state)
     log("刮削完成")
 

@@ -1,12 +1,3 @@
 {
-  "_说明": "人工覆盖表：以 audio/ 里的文件名（不含扩展名）为键，写一次永久生效，scrape.py 与 build_manifest.py 都优先读这里。可用字段：title / artist / album / category / cover（仓库相对路径或 http 地址）/ lyrics（false 表示这首歌没有歌词，或指定 .lrc 路径）/ note（备注，仅给人看）。字段拼错会直接让 CI 报错，不会静默失效。",
-  "情绪回收站 - 失落花园_": {
-    "title": "情绪回收站",
-    "artist": "失落花园_",
-    "album": "情绪回收站",
-    "category": "纯音乐",
-    "cover": "audio/情绪回收站 - 失落花园_.jpg",
-    "lyrics": false,
-    "note": "纯音乐，官方无歌词；MusicBrainz/iTunes 均无记录，封面取自 QQ 音乐专辑图（750px 原图压到 600px 渐进式 JPEG，图上的「酷狗音乐·星曜计划」是发行方压进作品的，各平台同款）"
-  }
+  "_说明": "人工覆盖表：以 audio/ 里的文件名（不含扩展名）为键，写一次永久生效，scrape.py 与 build_manifest.py 都优先读这里。可用字段：title / artist / album / category / cover（仓库相对路径或 http 地址）/ lyrics（false 表示这首歌没有歌词，或指定 .lrc 路径）/ note（备注，仅给人看）。字段拼错会直接让 CI 报错，不会静默失效。"
 }

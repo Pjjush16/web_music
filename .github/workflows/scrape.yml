@@ -7,6 +7,11 @@ on:
       - 'scripts/**'
       - '.github/workflows/scrape.yml'
   workflow_dispatch:
+    inputs:
+      force:
+        description: '忽略缓存，全库重刮（默认只处理新增或改动过的文件）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -48,6 +53,7 @@ jobs:
           # 两者不能填同一个值，也不能对调
           ACOUSTID_APP_KEY: ${{ secrets.ACOUSTID_APP_KEY }}
           ACOUSTID_USER_KEY: ${{ secrets.ACOUSTID_USER_KEY }}
+          FORCE_SCRAPE: ${{ inputs.force }}
         run: python scripts/scrape.py
 
       - name: Build manifest
