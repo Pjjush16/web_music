@@ -209,25 +209,53 @@ def parse_from_path(path):
 
 # ---------- MusicBrainz ----------
 
+# MusicBrainz 的搜索服务经常整体过载，直接回 503 "The MusicBrainz web server is
+# currently busy"。这不是"这首歌不存在"，必须退避重试，否则会把一次服务故障
+# 误判成"刮不到"，然后拿空结果去走后面的兜底。
+MB_RETRY_STATUS = {429, 500, 502, 503, 504}
+MB_RETRIES = 3
+
+
 def mb_get(path, params):
     params = dict(params)
     params["fmt"] = "json"
-    try:
-        r = requests.get(
-            MB_BASE + path,
-            params=params,
-            timeout=REQ_TIMEOUT,
-            headers={"User-Agent": USER_AGENT},
-        )
-        if r.status_code == 404:
-            return None
-        r.raise_for_status()
-        return r.json()
-    except Exception as e:
-        log(f"  [warn] MusicBrainz 请求失败: {e}")
-        return None
-    finally:
-        time.sleep(MB_SLEEP)
+    delay = 2.0
+    for attempt in range(1, MB_RETRIES + 1):
+        try:
+            r = requests.get(
+                MB_BASE + path,
+                params=params,
+                timeout=REQ_TIMEOUT,
+                headers={"User-Agent": USER_AGENT},
+            )
+            if r.status_code == 404:
+                return None
+            if r.status_code in MB_RETRY_STATUS:
+                if attempt >= MB_RETRIES:
+                    log(f"  [warn] MusicBrainz {r.status_code} 重试 {MB_RETRIES} 次仍不可用，"
+                        f"本首跳过在线识别（不代表没有这首歌）")
+                    return None
+                wait = delay
+                ra = r.headers.get("Retry-After") or ""
+                if ra.isdigit():
+                    wait = max(wait, min(float(ra), 15.0))
+                log(f"  [warn] MusicBrainz {r.status_code}（服务端繁忙），{wait:.0f}s 后重试 "
+                    f"{attempt}/{MB_RETRIES - 1}")
+                time.sleep(wait)
+                delay *= 2.5
+                continue
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            if attempt >= MB_RETRIES:
+                log(f"  [warn] MusicBrainz 请求失败: {e}")
+                return None
+            log(f"  [warn] MusicBrainz 请求异常: {e}，{delay:.0f}s 后重试 {attempt}/{MB_RETRIES - 1}")
+            time.sleep(delay)
+            delay *= 2.5
+        finally:
+            time.sleep(MB_SLEEP)
+    return None
 
 
 def mb_lookup_recording(mbid):
@@ -242,9 +270,14 @@ def mb_search_recording(artist, title):
     else:
         query = f'recording:"{title}"'
     data = mb_get("/recording", {"query": query, "limit": 5})
-    if not data:
+    if data is None:
+        log("  MusicBrainz 没有返回结果（请求层面失败，结论未知）")
         return None
     items = data.get("recordings") or []
+    if not items:
+        # count=0 是"库里真的没有"，和请求失败要分开，否则永远在瞎猜
+        log(f"  MusicBrainz 库里无此记录（count={data.get('count', 0)}）")
+        return None
     best = None
     best_score = 0
     for item in items:
@@ -313,6 +346,11 @@ def identify_acoustid(path, api_key):
     """
     使用 AcoustID 音频指纹识别，仅作为最后一层兜底。
     返回 {title, artist, recording_id, score}，失败返回空 dict。
+
+    这里刻意不用 acoustid.match()：它的 parse_lookup_result 在 status!=ok 时
+    只抛一句 "status: error"，把服务端给的 error.code / error.message 丢掉了
+    （invalid API key、超配额、指纹过短全是这一句），出了事根本没法查。
+    所以自己拿指纹、自己发查询，错误原样记下来。
     """
     if not api_key:
         return {}
@@ -322,30 +360,43 @@ def identify_acoustid(path, api_key):
         log("  [warn] pyacoustid 未安装，跳过指纹识别")
         return {}
 
-    best = None
-    best_score = 0.0
     try:
-        for item in acoustid.match(api_key, str(path), meta="recordings"):
-            try:
-                score = float(item[0])
-                recording_id = item[1] if len(item) > 1 else ""
-                title = item[2] if len(item) > 2 else ""
-                artist = item[3] if len(item) > 3 else ""
-            except (IndexError, TypeError, ValueError):
-                continue
-            if score > best_score:
-                best_score = score
-                best = {
-                    "title": (title or "").strip(),
-                    "artist": (artist or "").strip(),
-                    "recording_id": recording_id or "",
-                    "score": score,
-                }
+        duration, fp = acoustid.fingerprint_file(str(path))
+        data = acoustid.lookup(api_key, fp, duration, meta="recordings")
     except Exception as e:
         log(f"  [warn] AcoustID 失败: {e}")
         return {}
     finally:
         time.sleep(ACOUSTID_SLEEP)
+
+    if not isinstance(data, dict) or data.get("status") != "ok":
+        err = (data or {}).get("error") or {}
+        if isinstance(err, dict):
+            log(f"  [warn] AcoustID 拒绝请求: code={err.get('code')} message={err.get('message')!r}")
+        else:
+            log(f"  [warn] AcoustID 拒绝请求: {err!r}")
+        return {}
+
+    best = None
+    best_score = 0.0
+    for result in data.get("results") or []:
+        try:
+            score = float(result.get("score") or 0)
+        except (TypeError, ValueError):
+            continue
+        recs = result.get("recordings") or []
+        if not recs or score <= best_score:
+            continue
+        rec = recs[0]
+        artists = rec.get("artists") or []
+        artist = "".join((a.get("name") or "") + (a.get("joinphrase") or "") for a in artists).strip()
+        best_score = score
+        best = {
+            "title": (rec.get("title") or "").strip(),
+            "artist": artist,
+            "recording_id": rec.get("id") or "",
+            "score": score,
+        }
 
     if best and best_score >= ACOUSTID_MIN_SCORE:
         log(
@@ -353,6 +404,10 @@ def identify_acoustid(path, api_key):
             f"title={best['title']!r} artist={best['artist']!r}"
         )
         return best
+    if data.get("results"):
+        log(f"  AcoustID 无把握的匹配（最高分 {best_score:.2f}，阈值 {ACOUSTID_MIN_SCORE}）")
+    else:
+        log("  AcoustID 库里没有这个指纹（count=0）")
     return {}
 
 
