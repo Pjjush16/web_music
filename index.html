@@ -2395,6 +2395,20 @@
   var BLOCK_BYTES = 131072;   // 128KB 一块：2~3MB 的歌切成 16~24 块，进度按块推进，跨会话可续
   function pickSrc(t){ return t ? t.src : ''; }
 
+  // Blob 的 type 决定 <audio> 肯不肯解码。Pages 对 .flac 有时只回 octet-stream，
+  // 这种通用类型下按扩展名补齐，否则无损曲拼成 Blob 后播放直接失败。
+  var MIME_BY_EXT = { m4a:'audio/mp4', mp4:'audio/mp4', aac:'audio/aac', mp3:'audio/mpeg',
+                      flac:'audio/flac', ogg:'audio/ogg', opus:'audio/ogg', wav:'audio/wav', webm:'audio/webm' };
+  function mimeFor(src, headerType){
+    var h = String(headerType || '').split(';')[0].trim().toLowerCase();
+    var m = String(src || '').split('?')[0].match(/\.([a-z0-9]+)$/i);
+    var ext = m ? m[1].toLowerCase() : '';
+    if (!h || h === 'application/octet-stream' || h === 'binary/octet-stream' || h === 'text/plain') {
+      return MIME_BY_EXT[ext] || 'audio/mp4';
+    }
+    return h;
+  }
+
   var localBlobUrls = {};
   var localJobs = {};
   var cacheMeta = {};        // base -> { total, blocks:[[s,e]...], type }
@@ -2453,7 +2467,7 @@
       });
       var keysP = c.keys();
       return Promise.all([metaP, keysP]).then(function (res) {
-        var m = res[0] || { total: 0, type: 'audio/mp4', blocks: [] };
+        var m = res[0] || { total: 0, type: mimeFor(base), blocks: [] };
         var blocks = [];
         res[1].forEach(function (req) {
           var seg = parseBlkKey(req.url, base);
@@ -2473,7 +2487,7 @@
           return c.match(base).then(function (old) {
             if (!old) return null;
             return old.blob().then(function (b) {
-              return { total: b.size, blocks: [[0, b.size - 1]], type: b.type || 'audio/mp4', legacy: true, scanned: true };
+              return { total: b.size, blocks: [[0, b.size - 1]], type: mimeFor(base, b.type), legacy: true, scanned: true };
             });
           });
         }
@@ -2543,7 +2557,7 @@
         if (r.status === 200) {
           // 服务端把 Range 吃掉了（返回 200 全量）：没法分块，只能整首下一次存成单块
           return r.blob().then(function (b) {
-            var whole = { total: b.size, blocks: [[0, b.size - 1]], type: r.headers.get('content-type') || 'audio/mp4' };
+            var whole = { total: b.size, blocks: [[0, b.size - 1]], type: mimeFor(base, r.headers.get('content-type')) };
             return openAudioCache().then(function (c) {
               return c.put(blkKey(base, 0, b.size - 1), new Response(b, { headers: { 'Content-Type': whole.type } }))
                 .then(function () { return saveMeta(c, base, whole); })
@@ -2555,7 +2569,7 @@
         var cr = r.headers.get('content-range') || '';
         var total = Number(cr.split('/')[1] || 0);
         if (!total) throw new Error('拿不到文件总长');
-        var fresh = { total: total, blocks: [], type: r.headers.get('content-type') || 'audio/mp4' };
+        var fresh = { total: total, blocks: [], type: mimeFor(base, r.headers.get('content-type')) };
         setProgressFromMeta(base, fresh);
         cacheProgress[base] = 0;
         return openAudioCache().then(function (c) {

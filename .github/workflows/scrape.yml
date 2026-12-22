@@ -39,7 +39,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests mutagen pyacoustid pillow
 
-      - name: Normalize audio to m4a
+      - name: Normalize audio (有损统一 m4a，无损原样保留)
         run: python scripts/normalize_audio.py
 
       - name: Scrape
@@ -54,7 +54,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add audio/ manifest.json scrape_state.json
+          git add audio/ manifest.json scrape_state.json audio_overrides.json
           if git diff --staged --quiet; then
             echo "无变化，跳过提交"
           else

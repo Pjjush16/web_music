@@ -2,6 +2,9 @@
 """
 扫描 audio/，生成符合播放器静态清单协议的 manifest.json。
 若音频同目录存在封面或歌词，写入 cover / lyrics 字段。
+
+人工覆盖表 audio_overrides.json 优先级最高：写了的标题、分类、封面、歌词
+一律照办，不再让启发式去猜（见 scripts/overrides.py）。
 """
 
 import hashlib
@@ -16,6 +19,8 @@ try:
 except ImportError:
     print("缺少依赖：pip install mutagen", file=sys.stderr)
     sys.exit(1)
+
+import overrides
 
 AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma", ".webm"}
 AUDIO_ROOT = Path("audio")
@@ -145,8 +150,9 @@ def make_id(rel_path):
     return hashlib.md5(rel_path.encode("utf-8")).hexdigest()[:12]
 
 
-# 同一首歌存在多种格式时只收一份，按这个顺序取（站点只播 m4a）
-FORMAT_PRIORITY = [".m4a", ".mp3", ".flac", ".opus", ".ogg", ".aac", ".wav", ".wma", ".webm"]
+# 同一首歌存在多种格式时只收一份。
+# 无损优先：flac/wav 是源文件质量的底线，不能被同名的 m4a 挤掉。
+FORMAT_PRIORITY = [".flac", ".wav", ".m4a", ".mp3", ".opus", ".ogg", ".aac", ".wma", ".webm"]
 
 
 def iter_audio_files(root):
@@ -196,6 +202,15 @@ def build():
     cat_map = load_categories()
     genre_map = load_genre_map()
     state = load_scrape_state()
+    try:
+        ov_table = overrides.load()
+        problems = overrides.validate_paths(ov_table)
+    except overrides.OverrideError as e:
+        print(f"audio_overrides.json 有错：{e}", file=sys.stderr)
+        sys.exit(2)
+    if problems:
+        print("audio_overrides.json 指向的文件不存在：\n  " + "\n  ".join(problems), file=sys.stderr)
+        sys.exit(2)
 
     tracks = []
     for path in iter_audio_files(AUDIO_ROOT):
@@ -204,21 +219,26 @@ def build():
         parts = rel_path.parts
         src_q = quote(rel_repo, safe="/")
         prev = old_map.get(src_q) or {}
+        ov = overrides.for_path(ov_table, path)
         tags = read_tags(path)
         fa, ft = parse_filename(path.stem)
         genres = (tags.get("genres")
                   or [g for g in ((state.get(rel_repo) or {}).get("genres") or []) if g]
                   or [g for g in (prev.get("genres") or []) if g])
-        # 优先级：人工分类表（相对路径 → 文件名） > 数据源流派映射 > 目录名 > 未分类
-        category = (cat_map.get(rel_repo) or cat_map.get(path.stem)
+        # 优先级：人工覆盖表 > 人工分类表（相对路径 → 文件名） > 数据源流派映射 > 目录名 > 未分类
+        category = (ov.get("category", "").strip()
+                    or cat_map.get(rel_repo) or cat_map.get(path.stem)
                     or cat_map.get(path.name)
                     or category_from_genres(genres, genre_map)
                     or (parts[0] if len(parts) > 1 else DEFAULT_CATEGORY))
         track = {
             "id": make_id(rel_repo),
-            "title": tags["title"] or prev.get("title") or ft,
-            "artist": tags["artist"] or prev.get("artist") or fa,
-            "album": tags["album"] or prev.get("album") or "",
+            "title": (ov.get("title", "").strip()
+                      or tags["title"] or prev.get("title") or ft),
+            "artist": (ov.get("artist", "").strip()
+                       or tags["artist"] or prev.get("artist") or fa),
+            "album": (ov.get("album", "").strip()
+                      or tags["album"] or prev.get("album") or ""),
             "category": category,
             "genres": genres,
             "desc": "",
@@ -226,13 +246,26 @@ def build():
             "src": src_q,
         }
 
-        cover = find_sidecar(path, COVER_EXTS)
+        pinned_cover = overrides.local_cover_path(ov.get("cover"))
+        cover = pinned_cover if (pinned_cover and pinned_cover.exists()) else find_sidecar(path, COVER_EXTS)
         if cover:
             track["cover"] = quote(cover.as_posix(), safe="/")
+        elif ov.get("cover"):
+            print(f"注意：{path.stem} 的 cover 还没落地（{ov['cover']}），先跑 scrape.py", file=sys.stderr)
 
-        lrc = find_sidecar(path, [".lrc"])
-        if lrc:
-            track["lyrics"] = quote(lrc.as_posix(), safe="/")
+        lyr_spec = ov.get("lyrics")
+        if lyr_spec is False:
+            pass                                     # 明确没有歌词：连已有 .lrc 也不收
+        elif isinstance(lyr_spec, str) and lyr_spec.strip():
+            lp = Path(lyr_spec)
+            if lp.exists():
+                track["lyrics"] = quote(lp.as_posix(), safe="/")
+            else:
+                print(f"注意：{path.stem} 的 lyrics 指向的文件不存在（{lyr_spec}）", file=sys.stderr)
+        else:
+            lrc = find_sidecar(path, [".lrc"])
+            if lrc:
+                track["lyrics"] = quote(lrc.as_posix(), safe="/")
 
         tracks.append(track)
 

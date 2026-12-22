@@ -15,6 +15,9 @@
   <stem>.jpg   封面
   <stem>.lrc   歌词
 补全的 title / artist / album 写回标签（只补空缺，不覆盖）。
+
+人工覆盖优先：audio_overrides.json 里写了的字段一律照办，不再去网上猜
+（详见 scripts/overrides.py 的表头说明）。
 """
 
 import json
@@ -22,6 +25,8 @@ import os
 import re
 import time
 from pathlib import Path
+
+import overrides
 
 import requests
 from mutagen import File as MutagenFile
@@ -507,6 +512,35 @@ def save_cover(path, data, mime):
     return optimize_cover(out)
 
 
+def apply_cover_override(path, spec):
+    """按 audio_overrides.json 里的 cover 落地封面（不做压缩，由调用方统一优化）。
+
+    spec 是仓库内相对路径就直接用，是 http(s) 地址就下载存成 <stem>.<ext>。
+    下载失败返回 None，交给后面的常规兜底。
+    """
+    if overrides.is_url(spec):
+        try:
+            r = requests.get(spec, timeout=REQ_TIMEOUT, headers={"User-Agent": USER_AGENT})
+            r.raise_for_status()
+            ext = ".png" if "png" in (r.headers.get("content-type") or "").lower() else ".jpg"
+            out = path.with_suffix(ext)
+            out.write_bytes(r.content)
+            log(f"  封面按覆盖表下载: {out.name}")
+            return out
+        except Exception as e:
+            log(f"  [warn] 覆盖表里的封面下载失败: {e}")
+            return None
+    p = Path(spec)
+    if not p.exists():
+        log(f"  [warn] 覆盖表里的封面不存在: {p}")
+        return None
+    target = p if p.stem == path.stem else path.with_suffix(p.suffix)
+    if target != p:
+        target.write_bytes(p.read_bytes())
+    log(f"  封面按覆盖表使用: {p}")
+    return target
+
+
 # ---------- 歌词 ----------
 
 def find_existing_lyrics(path):
@@ -611,6 +645,19 @@ def main():
         log("未配置 ACOUSTID_API_KEY：跳过指纹兜底，仅使用标签 + MusicBrainz")
 
     state = load_state()
+    try:
+        ov_table = overrides.load()
+        problems = overrides.validate_paths(ov_table)
+    except overrides.OverrideError as e:
+        log(f"!! audio_overrides.json 有错：{e}")
+        raise SystemExit(2)
+    if ov_table:
+        log(f"人工覆盖表生效：{len(ov_table)} 首")
+    if problems:
+        for p in problems:
+            log(f"!! {p}")
+        raise SystemExit(2)
+
     files = list(iter_audio_files())
     log(f"发现 {len(files)} 个音频文件")
     if not files:
@@ -624,25 +671,37 @@ def main():
 
         tags = read_tags(path)
         path_meta = parse_from_path(path)
+        ov = overrides.for_path(ov_table, path)
 
         title = tags["title"] or path_meta["title"]
         artist = tags["artist"] or path_meta["artist"]
         album = tags["album"] or path_meta["album"]
 
+        # 覆盖表写了标题或歌手：以它为准，别让在线检索把人工结果盖掉
+        forced = bool(ov.get("title") or ov.get("artist"))
+        if ov.get("title"):
+            title = ov["title"].strip()
+        if ov.get("artist"):
+            artist = ov["artist"].strip()
+        if ov.get("album"):
+            album = ov["album"].strip()
+        if forced:
+            log(f"  按覆盖表: title={title!r} artist={artist!r} album={album!r}")
+
         # 第一层：MBID 精确查询
         recording = None
-        if tags["mb_recording"]:
+        if tags["mb_recording"] and not forced:
             log(f"  使用 MusicBrainz Recording ID: {tags['mb_recording']}")
             recording = mb_lookup_recording(tags["mb_recording"])
 
         # 第二层：MusicBrainz 文本搜索
-        if not recording and title:
+        if not recording and title and not forced:
             log(f"  MusicBrainz 搜索: artist={artist!r} title={title!r}")
             recording = mb_search_recording(artist, title)
 
         # 第三层：AcoustID 指纹兜底
         acoustid_used = False
-        if not recording and api_key:
+        if not recording and api_key and not forced:
             log("  MusicBrainz 未匹配，尝试 AcoustID 指纹识别")
             fp = identify_acoustid(path, api_key)
             if fp:
@@ -670,9 +729,15 @@ def main():
 
         meta = {"title": title, "artist": artist, "album": album, "duration": tags["duration"]}
 
-        # 封面
+        # 封面：覆盖表 > 同目录已有 > 内嵌 > Cover Art Archive > iTunes
         itunes_song = {}
         existing = find_existing_cover(path)
+        if ov.get("cover"):
+            pinned = apply_cover_override(path, ov["cover"])
+            if pinned:
+                existing = pinned
+            else:
+                log("  [warn] 覆盖表封面未落地，退回自动刮削")
         if existing:
             log(f"  封面已存在: {existing.name}")
             existing = optimize_cover(existing)
@@ -696,21 +761,34 @@ def main():
                 log("  [warn] 未找到封面")
                 entry["cover"] = None
 
-        # 歌词
-        existing = find_existing_lyrics(path)
-        if existing:
-            log(f"  歌词已存在: {existing.name}")
-            entry["lyrics"] = existing.name
-        else:
-            lrc = fetch_lyrics_lrclib(artist, title, album, tags["duration"])
-            if lrc:
-                out = path.with_suffix(".lrc")
-                out.write_text(lrc, encoding="utf-8")
-                log(f"  歌词已保存: {out.name}")
-                entry["lyrics"] = out.name
+        # 歌词：覆盖表说"没有"就真的不查，说"用这个文件"就直接用
+        lyr_spec = ov.get("lyrics")
+        if lyr_spec is False:
+            log("  按覆盖表跳过歌词（这首歌没有歌词）")
+            entry["lyrics"] = None
+        elif isinstance(lyr_spec, str) and lyr_spec.strip():
+            lp = Path(lyr_spec)
+            if lp.exists():
+                log(f"  歌词按覆盖表使用: {lp.name}")
+                entry["lyrics"] = lp.name if lp.parent == path.parent else lyr_spec
             else:
-                log("  [warn] 未找到歌词")
+                log(f"  [warn] 覆盖表歌词不存在: {lp}")
                 entry["lyrics"] = None
+        else:
+            existing = find_existing_lyrics(path)
+            if existing:
+                log(f"  歌词已存在: {existing.name}")
+                entry["lyrics"] = existing.name
+            else:
+                lrc = fetch_lyrics_lrclib(artist, title, album, tags["duration"])
+                if lrc:
+                    out = path.with_suffix(".lrc")
+                    out.write_text(lrc, encoding="utf-8")
+                    log(f"  歌词已保存: {out.name}")
+                    entry["lyrics"] = out.name
+                else:
+                    log("  [warn] 未找到歌词")
+                    entry["lyrics"] = None
 
         # 流派：文件标签 / MusicBrainz / iTunes 依次兜底，写回文件，manifest 就能自动分类
         genres = list(tags.get("genres") or [])

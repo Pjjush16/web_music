@@ -44,7 +44,9 @@
 ```
 audio/                  放音频，文件名建议「歌手 - 歌名.m4a」（AAC 96k）
                         丢进别的格式也行：CI 会先跑 scripts/normalize_audio.py
-                        （ffmpeg 转 AAC 96k + faststart），同名多格式只留 m4a
+                        有损格式统一转 AAC 96k + faststart；FLAC/WAV/ALAC 这类
+                        无损原样保留、不转码，同名多格式只留质量最高的一份
+                        audio_overrides.json 里可以人工钉住封面、分类、歌词
    │  git push
    ▼
 GitHub Actions          .github/workflows/scrape.yml 监听 audio/** 与 scripts/**
@@ -69,7 +71,7 @@ GitHub Pages            播放器读取 manifest.json
 
 拿到 MBID 之后：
 
-- **封面**：Cover Art Archive（基于 release MBID）→ 音频内嵌封面 → iTunes 搜索兜底，最终落成同目录的 `<文件名>.jpg`
+- **封面**：人工覆盖表指定的封面 → 同目录已有封面 → 音频内嵌封面 → Cover Art Archive（基于 release MBID）→ iTunes 搜索兜底，最终落成同目录的 `<文件名>.jpg`
 - **歌词**：LRCLIB 查询，落成 `<文件名>.lrc`
 - **标签回写**：只补空缺的 title / artist / album，不覆盖已有值
 
@@ -86,12 +88,61 @@ GitHub Pages            播放器读取 manifest.json
 
 分类按这个优先级决定：
 
-1. `scripts/categories.json` 里人工指定的（相对路径 / 文件名 / 裸文件名都能匹配）
-2. `scripts/genre_map.json` 把英文流派映射成中文分类（`house` → 电子、`mandopop` → 华语…）
-3. 音频所在的子目录名
-4. 都没有就是「未分类」
+1. `audio_overrides.json` 里人工指定的 `category`
+2. `scripts/categories.json` 里人工指定的（相对路径 / 文件名 / 裸文件名都能匹配）
+3. `scripts/genre_map.json` 把英文流派映射成中文分类（`house` → 电子、`mandopop` → 华语…）
+4. 音频所在的子目录名
+5. 都没有就是「未分类」
 
 清单最后按「分类 + 标题」排序，内容没变化时脚本不会重写文件，避免产生空提交。
+
+## 手动指定封面与分类
+
+冷门曲目、纯音乐、独立发行这三类是最容易被刮错的：MusicBrainz 没记录、iTunes 搜不到、
+LRCLIB 上是别人的同名词，结果就是封面空着、分类掉进「未分类」、每轮 CI 都白查一遍歌词。
+这些不该靠"再猜一次"解决，所以有一张人工覆盖表 `audio_overrides.json`：
+
+```json
+{
+  "歌手 - 歌名": {
+    "title": "歌名",
+    "artist": "歌手",
+    "album": "专辑",
+    "category": "纯音乐",
+    "cover": "audio/歌手 - 歌名.jpg",
+    "lyrics": false,
+    "note": "为什么这么填，写给人看"
+  }
+}
+```
+
+规则只有三条，记住就不会错：
+
+1. **键是文件名去掉扩展名**，和 `<文件名>.jpg` / `<文件名>.lrc` 是同一套命名，别带上 `audio/` 前缀
+2. **写了就算数**：`scrape.py` 与 `build_manifest.py` 都先读这张表，写了的字段不再去网上猜；写了 `title` 或 `artist` 时连 MusicBrainz 都不查，避免人工结果被自动结果盖回去
+3. **拼错会报错**：未知字段（比如把 `category` 写成 `categroy`）、类型不对、`cover` 指向的文件不存在，CI 直接红，不会静默失效
+
+字段含义：
+
+| 字段 | 作用 |
+| --- | --- |
+| `title` / `artist` / `album` | 覆盖标签值与文件名反推值 |
+| `category` | 分类，优先级高于 `categories.json` 和流派映射 |
+| `cover` | 仓库内相对路径，或 http(s) 图片地址（由 `scrape.py` 下载落地成 `<文件名>.jpg`） |
+| `lyrics` | `false` = 这首歌没有歌词，不再查询、也不写进清单；或填一个 `.lrc` 路径 |
+| `note` | 备注，只给人看，不参与生成 |
+
+封面本身的约定：丢在 `audio/` 里、和音频同名（`.jpg`/`.jpeg`/`.png`），`scrape.py` 会把它统一压成
+600px 的渐进式 JPEG（弱网下先出整张糊影，不会只画出上半截）。已有封面不会被自动流程覆盖。
+
+## 无损音频怎么处理
+
+`normalize_audio.py` 只对**有损**格式做归一（mp3 / aac / ogg / opus / webm / wma → AAC 96k m4a）。
+FLAC、WAV、AIFF 以及 ALAC 编码的 m4a 一律原样保留——无损转 96k 有损是不可逆的，不能叫"规范化"。
+
+- 浏览器原生支持 FLAC（Chrome 56+ / Firefox 51+ / Safari 11+），播放器直接播，不需要解码器
+- 同名同时存在无损和 m4a 时，`FORMAT_PRIORITY` 让清单选无损那份，并删掉 m4a 副本
+- 播放器的分块缓存按扩展名补 MIME（`audio/flac` 等），避免 Pages 回 `application/octet-stream` 时拼出的 Blob 解不了码
 
 ## 目录结构
 
@@ -103,8 +154,10 @@ web_music/
 ├── scripts/
 │   ├── scrape.py             # 元数据 / 封面 / 歌词刮削
 │   ├── build_manifest.py     # 生成 manifest.json
+│   ├── overrides.py           # audio_overrides.json 的加载与校验
 │   ├── categories.json       # 人工分类表（当前为空）
 │   └── genre_map.json        # 英文流派 → 中文分类映射
+├── audio_overrides.json      # 人工覆盖表：钉住封面 / 分类 / 歌词
 ├── scrape_state.json         # 刮削缓存，避免重复请求
 ├── .github/workflows/
 │   └── scrape.yml            # 推送音频后自动跑上面两个脚本
