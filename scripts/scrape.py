@@ -342,7 +342,7 @@ def extract_recording_info(recording):
 
 # ---------- AcoustID 指纹兜底 ----------
 
-def identify_acoustid(path, api_key):
+def identify_acoustid(path, api_key, user_key=""):
     """
     使用 AcoustID 音频指纹识别，仅作为最后一层兜底。
     返回 {title, artist, recording_id, score}，失败返回空 dict。
@@ -371,7 +371,6 @@ def identify_acoustid(path, api_key):
             "fingerprint": fp,
             "meta": "recordings",
         }
-        user_key = os.environ.get("ACOUSTID_USER_KEY", "").strip()
         if user_key:
             params["user"] = user_key
         data = acoustid._api_request(acoustid._get_lookup_url(), params, timeout=REQ_TIMEOUT)
@@ -384,7 +383,14 @@ def identify_acoustid(path, api_key):
     if not isinstance(data, dict) or data.get("status") != "ok":
         err = (data or {}).get("error") or {}
         if isinstance(err, dict):
-            log(f"  [warn] AcoustID 拒绝请求: code={err.get('code')} message={err.get('message')!r}")
+            code = err.get("code")
+            log(f"  [warn] AcoustID 拒绝请求: code={code} message={err.get('message')!r}")
+            if code == 4:
+                log("         code=4 一般是 key 填错了：client 要应用 key，user 要账号 key，两者不能对调")
+            elif code == 21:
+                log("         code=21 是缺少用户 key：把 ACOUSTID_USER_KEY 配上（2027-01-01 起 lookup 强制要求）")
+            elif code == 6:
+                log("         code=6 是超出配额：等一会儿再跑，别连续重试")
         else:
             log(f"  [warn] AcoustID 拒绝请求: {err!r}")
         return {}
@@ -709,12 +715,33 @@ def iter_audio_files():
                 yield p
 
 
+def read_acoustid_keys():
+    """读 AcoustID 的两个 key，返回 (应用 key, 用户 key)。
+
+    应用 key 曾用名 ACOUSTID_API_KEY，但这个名字太含糊——历史上就是把用户 key
+    填进去、被当成 client 发出去，服务端回 invalid API key，指纹层一直空转。
+    现在改成 ACOUSTID_APP_KEY（client）+ ACOUSTID_USER_KEY（user），旧名字继续兼容。
+    """
+    app_key = os.environ.get("ACOUSTID_APP_KEY", "").strip()
+    legacy = os.environ.get("ACOUSTID_API_KEY", "").strip()
+    if not app_key and legacy:
+        log("注意：ACOUSTID_API_KEY 已更名为 ACOUSTID_APP_KEY，本次仍按应用 key 使用（client）")
+        app_key = legacy
+    user_key = os.environ.get("ACOUSTID_USER_KEY", "").strip()
+
+    if app_key and user_key and app_key == user_key:
+        log("!! ACOUSTID_APP_KEY 与 ACOUSTID_USER_KEY 内容相同："
+            "应用 key（client）和用户 key（user）是两个不同的值，请到 "
+            "acoustid.org/new-application 与 acoustid.org/account/api-key 分别获取")
+    return app_key, user_key
+
+
 def main():
-    api_key = os.environ.get("ACOUSTID_API_KEY", "").strip()
+    api_key, user_key = read_acoustid_keys()
     if api_key:
-        log("已启用 AcoustID 指纹兜底")
+        log(f"已启用 AcoustID 指纹兜底（client=应用 key{', user=用户 key' if user_key else '，未配置用户 key'}）")
     else:
-        log("未配置 ACOUSTID_API_KEY：跳过指纹兜底，仅使用标签 + MusicBrainz")
+        log("未配置 ACOUSTID_APP_KEY：跳过指纹兜底，仅使用标签 + MusicBrainz")
 
     state = load_state()
     try:
@@ -775,7 +802,7 @@ def main():
         acoustid_used = False
         if not recording and api_key and not forced:
             log("  MusicBrainz 未匹配，尝试 AcoustID 指纹识别")
-            fp = identify_acoustid(path, api_key)
+            fp = identify_acoustid(path, api_key, user_key)
             if fp:
                 acoustid_used = True
                 title = fp.get("title") or title

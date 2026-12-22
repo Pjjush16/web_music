@@ -71,10 +71,13 @@ GitHub Pages            播放器读取 manifest.json
 
 AcoustID 需要两个 key，注意别混：
 
-| Secret | 是什么 | 从哪拿 |
-| --- | --- | --- |
-| `ACOUSTID_API_KEY` | 应用级 key（请求里的 `client`） | <https://acoustid.org/new-application> 注册应用 |
-| `ACOUSTID_USER_KEY` | 账号级 key（请求里的 `user`） | <https://acoustid.org/account/api-key> |
+| Secret | 请求参数 | 是什么 | 从哪拿 |
+| --- | --- | --- | --- |
+| `ACOUSTID_APP_KEY` | `client` | 应用级 key，代表这个刮削器 | <https://acoustid.org/new-application> 注册应用 |
+| `ACOUSTID_USER_KEY` | `user` | 账号级 key，代表你这个人 | <https://acoustid.org/account/api-key> |
+
+两个值不能相同、也不能对调：把用户 key 填进 `client` 会直接被服务端判 `code=4 invalid API key`
+（历史上就是这么错的）。旧名字 `ACOUSTID_API_KEY` 仍然兼容，按应用 key 处理，但日志会提醒改名。
 
 服务端从 **2027-01-01** 起强制要求 lookup 带 `user`（公告见 <https://blog.acoustid.org/posts/2026-11-19-user-api-keys-required-for-lookups/>）。
 只填 `ACOUSTID_API_KEY` 在截止日前仍可用，跨年后会被拒。key 不对时日志会直接写

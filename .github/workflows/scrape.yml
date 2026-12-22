@@ -44,7 +44,9 @@ jobs:
 
       - name: Scrape
         env:
-          ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}
+          # client=应用 key（acoustid.org/new-application），user=账号 key（acoustid.org/account/api-key）
+          # 两者不能填同一个值，也不能对调
+          ACOUSTID_APP_KEY: ${{ secrets.ACOUSTID_APP_KEY }}
           ACOUSTID_USER_KEY: ${{ secrets.ACOUSTID_USER_KEY }}
         run: python scripts/scrape.py
 
