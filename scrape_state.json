@@ -21,6 +21,9 @@
     "lyrics": null,
     "mb_recording": "0aabe96b-d152-4285-b074-95aee50368d9",
     "mb_release": "4bea6e3f-c731-42f2-9fa0-10bfdbe705c2",
+    "ov": "",
+    "scraped_at": "2026-12-22T05:08:14Z",
+    "sig": "633f3fd53faeef08",
     "status": "ok",
     "title": "Higher"
   },
@@ -60,6 +63,9 @@
     "lyrics": "Nevada - Vicetone.lrc",
     "mb_recording": "7d2a23ec-2593-4bca-b76e-209f89f73b94",
     "mb_release": "d157ad2c-0208-40aa-ba48-897717b157d3",
+    "ov": "",
+    "scraped_at": "2026-12-22T05:08:48Z",
+    "sig": "55745e63c2ecbfc7",
     "status": "ok",
     "title": "Nevada (slowed + reverb)"
   },
@@ -86,20 +92,26 @@
     "lyrics": null,
     "mb_recording": "",
     "mb_release": "",
+    "ov": "",
+    "scraped_at": "2026-12-22T05:08:35Z",
+    "sig": "4f7ec90c6ea51f61",
     "status": "ok",
     "title": "情绪回收站"
   },
   "audio/水手 - 郑智化.m4a": {
     "acoustid_used": false,
-    "album": "让我拥抱你入梦 让风吹 水手（黑胶版）",
-    "artist": "郑智化",
+    "album": "现在进行式",
+    "artist": "鄭智化",
     "cover": "水手 - 郑智化.jpg",
     "genres": [
       "mandopop"
     ],
     "lyrics": "水手 - 郑智化.lrc",
-    "mb_recording": "",
-    "mb_release": "",
+    "mb_recording": "2889734e-a5f2-44b8-8674-4f52675de7aa",
+    "mb_release": "c798892b-6a1a-4190-b36e-1e378e29e86e",
+    "ov": "",
+    "scraped_at": "2026-12-22T05:08:21Z",
+    "sig": "720f729c7d856aec",
     "status": "ok",
     "title": "水手"
   },
@@ -150,6 +162,9 @@
     "lyrics": "起风了 - 周深.lrc",
     "mb_recording": "52727392-1bd1-4d48-a0c0-31ba85c68e40",
     "mb_release": "c7989998-3f0f-47bd-8038-6729e1c71ce8",
+    "ov": "",
+    "scraped_at": "2026-12-22T05:08:19Z",
+    "sig": "f2f53ef7d0a2c637",
     "status": "ok",
     "title": "起风了"
   },
