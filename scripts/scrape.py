@@ -481,6 +481,11 @@ def optimize_cover(path):
         was_prog = bool(im.info.get("progressive"))
         im = im.convert("RGB")
         w, h = im.size
+        # 自己的产物已经压过一轮了，就别再解压-重压一次：
+        # JPEG 每重编码一代就掉一点细节，CI 每天跑，尺寸会慢慢烂掉
+        if was_prog and max(w, h) <= COVER_MAX:
+            log(f"  [skip] 封面已是 {max(w, h)}px 渐进式，不重复压缩")
+            return path
         if max(w, h) > COVER_MAX:
             im.thumbnail((COVER_MAX, COVER_MAX), Image.LANCZOS)
         out = path.with_suffix(".jpg")
