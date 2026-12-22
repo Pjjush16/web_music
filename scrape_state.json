@@ -91,15 +91,15 @@
   },
   "audio/水手 - 郑智化.m4a": {
     "acoustid_used": false,
-    "album": "老歌珍藏 一人一首成名曲",
-    "artist": "鄭智化",
+    "album": "让我拥抱你入梦 让风吹 水手（黑胶版）",
+    "artist": "郑智化",
     "cover": "水手 - 郑智化.jpg",
     "genres": [
       "mandopop"
     ],
     "lyrics": "水手 - 郑智化.lrc",
-    "mb_recording": "3decd452-afae-47f1-ab01-96d4eab1d4b8",
-    "mb_release": "c88e987e-a3aa-4aa0-a4a3-8afe4f115337",
+    "mb_recording": "",
+    "mb_release": "",
     "status": "ok",
     "title": "水手"
   },
