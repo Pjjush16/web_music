@@ -527,12 +527,8 @@
 
 </style>
 
-<!-- 字体：原来和首页/地图页一样引 https://yaonet.de5.net/fonts/manrope/manrope.css，
-     但那个域名的 woff2 响应里没有 Access-Control-Allow-Origin（_headers 里写了
-     /fonts/* 的 CORS，线上没生效），跨域 woff2 会被浏览器直接拒掉，所以字体一直
-     在静默回落系统字体——地球页也是同样情况。这里改成同域副本，文件结构与首页
-     完全一致（manrope.css + 五个静态字重），首页那边修好 CORS 后把 href 换回去即可。 -->
-<link rel="stylesheet" href="fonts/manrope/manrope.css">
+<link rel="preconnect" href="https://yaonet.de5.net" crossorigin>
+<link rel="stylesheet" href="https://yaonet.de5.net/fonts/manrope/manrope.css">
 <link rel="stylesheet" href="https://yaonet.de5.net/assets/yaonet-ui.css">
 <!-- 顶栏使用共享样式的「沉浸式」变体：<body class="yn-immersive"> -->
 </head>
