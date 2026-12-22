@@ -1298,6 +1298,7 @@
 
     // 曲目少于 9 首时（比如筛到某个分类只剩两首），
     // 环形排布会在两侧重复同一张封面，这里按「离中心越近优先」去重
+    const dupSlots = {};
     const seen = {};
     Array.from(cards)
       .sort((a, b) => Math.abs(parseInt(a.getAttribute('data-slot'), 10)) - Math.abs(parseInt(b.getAttribute('data-slot'), 10)))
@@ -1307,16 +1308,9 @@
         if (ri < 0) ri += N;
         const key = tracks[ri] && tracks[ri].id;
         if (!key) return;
-        if (seen[key]) card.setAttribute('data-dup', '1');
+        if (seen[key]) { card.setAttribute('data-dup', '1'); dupSlots[i] = 1; }
         else { seen[key] = 1; card.removeAttribute('data-dup'); }
       });
-
-    cards.forEach(card => {
-      if (card.getAttribute('data-dup') === '1') {
-        card.style.opacity = '0';
-        card.style.pointerEvents = 'none';
-      }
-    });
 
     cards.forEach(card => {
       const i = parseInt(card.getAttribute('data-slot'), 10);
@@ -1355,6 +1349,14 @@
       card.style.opacity = Math.max(0, opacity);
       card.style.zIndex = 100 - Math.floor(absStep * 10);
       card.style.pointerEvents = '';
+
+      // 去重必须在这里再兜一次：上面按距离算的 opacity 会覆盖掉第一轮标记的 0，
+      // 只筛剩一首（或两首）的分类就会出现「同一张封面并排三份」
+      if (dupSlots[i]) {
+        card.style.opacity = '0';
+        card.style.pointerEvents = 'none';
+        return;
+      }
 
       if (absStep < minDist) {
         minDist = absStep;
