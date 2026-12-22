@@ -1,0 +1,59 @@
+name: Submit AcoustID
+
+# 只在手动触发时跑：提交指纹是不可撤销的公开动作，绝不能挂在 push 上
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: '音频文件路径（仓库内相对路径）'
+        required: true
+      mbid:
+        description: 'MusicBrainz recording MBID（必须先在 MB 建好录音）'
+        required: true
+      title:
+        description: '标题（可选，给 AcoustID 页面看）'
+        required: false
+      artist:
+        description: '歌手（可选）'
+        required: false
+      album:
+        description: '专辑（可选）'
+        required: false
+      dry_run:
+        description: '只算指纹不提交'
+        type: boolean
+        default: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 装 fpcalc
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libchromaprint-tools
+
+      - name: 装依赖
+        run: pip install --quiet requests
+
+      - name: 提交指纹
+        env:
+          ACOUSTID_APP_KEY: ${{ secrets.ACOUSTID_APP_KEY }}
+          ACOUSTID_USER_KEY: ${{ secrets.ACOUSTID_USER_KEY }}
+          IN_FILE: ${{ inputs.file }}
+          IN_MBID: ${{ inputs.mbid }}
+          IN_TITLE: ${{ inputs.title }}
+          IN_ARTIST: ${{ inputs.artist }}
+          IN_ALBUM: ${{ inputs.album }}
+          IN_DRY: ${{ inputs.dry_run }}
+        run: |
+          args=(--file "$IN_FILE" --mbid "$IN_MBID")
+          [ -n "$IN_TITLE" ]  && args+=(--title  "$IN_TITLE")
+          [ -n "$IN_ARTIST" ] && args+=(--artist "$IN_ARTIST")
+          [ -n "$IN_ALBUM" ]  && args+=(--album  "$IN_ALBUM")
+          [ "$IN_DRY" = "true" ] && args+=(--dry-run)
+          python scripts/submit_acoustid.py "${args[@]}"

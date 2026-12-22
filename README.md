@@ -176,6 +176,14 @@ LRCLIB 上是别人的同名词，结果就是封面空着、分类掉进「未�
 封面本身的约定：丢在 `audio/` 里、和音频同名（`.jpg`/`.jpeg`/`.png`），`scrape.py` 会把它统一压成
 600px 的渐进式 JPEG（弱网下先出整张糊影，不会只画出上半截）。已有封面不会被自动流程覆盖。
 
+## 补进 MusicBrainz / AcoustID
+
+自动识别对国内首发、国际库没有的歌必然落空（MusicBrainz `count=0`、iTunes 0 条）。
+想把它们补进去，见 [`docs/musicbrainz-release.md`](docs/musicbrainz-release.md)：
+MB 建条目（预填链接 + 字段表 + 封面）→ 拿 recording MBID → `scripts/submit_acoustid.py`
+把指纹挂上去。MB 的写操作只支持 OAuth，那一步必须人工登录；指纹提交可以走
+**Submit AcoustID** workflow。
+
 ## 无损音频怎么处理
 
 `normalize_audio.py` 只对**有损**格式做归一（mp3 / aac / ogg / opus / webm / wma → AAC 96k m4a）。
